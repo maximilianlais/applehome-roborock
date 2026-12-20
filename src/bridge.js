@@ -70,11 +70,6 @@ function matterModes() {
 export class RoborockMatterBridge {
     constructor(adapter) {
         this.adapter = adapter;
-        this.config = {
-            ...adapter.config,
-            ...(adapter.config.roborock || {}),
-            ...(adapter.config.matter || {}),
-        };
         this.node = undefined;
         this.endpoint = undefined;
         this.deviceRoot = "";
@@ -88,8 +83,17 @@ export class RoborockMatterBridge {
         this.statusPollTimer = null;
     }
 
+    get config() {
+        const config = this.adapter.config || {};
+        return { ...config, ...(config.roborock || {}), ...(config.matter || {}) };
+    }
+
     getMatterPairingCode() {
         return this.node?.state?.commissioning?.pairingCodes?.qrPairingCode || "";
+    }
+
+    getMatterManualPairingCode() {
+        return this.node?.state?.commissioning?.pairingCodes?.manualPairingCode || "";
     }
 
     getMatterConnectionStatus() {
@@ -140,7 +144,7 @@ export class RoborockMatterBridge {
     async startDirect() {
         const deviceId = String(this.config.selectedDeviceId || this.config.deviceId || "").trim();
         if (!/^[\w-]+$/.test(deviceId)) {
-            this.adapter.log.error("Configure a Roborock device DUID.");
+            this.adapter.log.error("Select a Roborock device in the adapter settings.");
             return;
         }
         try {
@@ -264,7 +268,7 @@ export class RoborockMatterBridge {
                 hardwareVersion: 1,
                 hardwareVersionString: "1",
                 softwareVersion: 1,
-                softwareVersionString: "0.3.3",
+                softwareVersionString: "0.3.4",
                 reachable: true,
             },
         });

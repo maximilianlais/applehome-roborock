@@ -103,6 +103,11 @@
           "command": "getMatterPairingCode",
           "label": "Matter pairing QR code"
         },
+        "_manualPairingCode": {
+          "type": "textSendTo",
+          "command": "getMatterManualPairingCode",
+          "label": "Matter manual setup code"
+        },
         "_connectionStatus": {
           "type": "textSendTo",
           "command": "getMatterConnectionStatus",

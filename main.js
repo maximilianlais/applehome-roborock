@@ -30,6 +30,10 @@ class AppleHomeRoborock extends utils.Adapter {
             this.sendTo(obj.from, obj.command, this.bridge.getMatterPairingCode(), obj.callback);
             return;
         }
+        if (obj.command === "getMatterManualPairingCode") {
+            this.sendTo(obj.from, obj.command, this.bridge.getMatterManualPairingCode(), obj.callback);
+            return;
+        }
         if (obj.command === "getMatterConnectionStatus") {
             this.sendTo(obj.from, obj.command, this.bridge.getMatterConnectionStatus(), obj.callback);
             return;
