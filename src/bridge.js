@@ -50,10 +50,26 @@ const DEFAULT_OPERATIONAL_STATES = [
     RvcOperationalState.OperationalState.Charging,
     RvcOperationalState.OperationalState.Docked,
 ];
-const RoborockServiceAreaServer = ServiceAreaServer.withFeatures(
+const ServiceAreaBase = ServiceAreaServer.withFeatures(
     ServiceArea.Feature.Maps,
     ServiceArea.Feature.ProgressReporting,
 );
+
+export class RoborockServiceAreaServer extends ServiceAreaBase {
+    selectAreas(request) {
+        const areasById = new Map(this.state.supportedAreas.map(area => [area.areaId, area]));
+        if (request.newAreas.every(id => areasById.has(id))) {
+            const maps = new Set(request.newAreas.map(id => areasById.get(id).mapId));
+            if (maps.size > 1) {
+                return {
+                    status: ServiceArea.SelectAreasStatus.InvalidSet,
+                    statusText: "Select rooms from one map at a time.",
+                };
+            }
+        }
+        return super.selectAreas(request);
+    }
+}
 
 function matterSetupValues(config) {
     const passcode = Number(config.passcode);

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matterSoftwareVersion, RoborockMatterBridge } from "../src/bridge.js";
-import { OperationalState } from "@matter/main/clusters";
+import { matterSoftwareVersion, RoborockMatterBridge, RoborockServiceAreaServer } from "../src/bridge.js";
+import { OperationalState, ServiceArea } from "@matter/main/clusters";
+import { MatterRunMode } from "../src/roborock.js";
 
 test("provides the Matter QR code and reports active controller sessions", () => {
     const bridge = new RoborockMatterBridge({
@@ -119,6 +120,41 @@ test("status updates do not reset room progress without evidence", async () => {
     await bridge.updateMatterState({ state: 6, battery: 70 });
 
     assert.equal(writes.some(state => "progress" in state || "currentArea" in state), false);
+});
+
+test("refuses a selection across maps without modifying the existing selection", () => {
+    const state = {
+        supportedAreas: [{ areaId: 16, mapId: 0 }, { areaId: 17, mapId: 1 }],
+        selectedAreas: [16],
+    };
+    const result = RoborockServiceAreaServer.prototype.selectAreas.call({ state }, { newAreas: [16, 17] });
+    assert.equal(result.status, ServiceArea.SelectAreasStatus.InvalidSet);
+    assert.deepEqual(state.selectedAreas, [16]);
+});
+
+test("accepts rooms on one map and delegates unknown rooms to Matter validation", () => {
+    const state = {
+        supportedAreas: [{ areaId: 16, mapId: 0 }, { areaId: 17, mapId: 0 }],
+        selectedAreas: [],
+    };
+    const server = Object.create(RoborockServiceAreaServer.prototype);
+    Object.defineProperty(server, "state", { value: state });
+    assert.equal(server.selectAreas({ newAreas: [16, 17] }).status, ServiceArea.SelectAreasStatus.Success);
+    assert.deepEqual(state.selectedAreas, [16, 17]);
+    assert.equal(server.selectAreas({ newAreas: [16, 99] }).status, ServiceArea.SelectAreasStatus.UnsupportedArea);
+    assert.deepEqual(state.selectedAreas, [16, 17]);
+});
+
+test("does not start whole-home cleaning when a selected room is unknown", async () => {
+    const warnings = [];
+    const bridge = new RoborockMatterBridge({ log: { warn: message => warnings.push(message) } });
+    bridge.areas = [{ areaId: 16, mapId: 0, segmentId: 16 }];
+    bridge.endpoint = { stateOf: () => ({ selectedAreas: [99] }) };
+    let command;
+    bridge.sendCommand = async value => { command = value; };
+    await bridge.handleRunMode(MatterRunMode.CLEANING);
+    assert.equal(command, undefined);
+    assert.match(warnings[0], /no longer available/);
 });
 
 function directMapBridge() {

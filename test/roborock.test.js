@@ -116,6 +116,9 @@ test("builds Matter room and map IDs from Roborock floor states", () => {
         areaIds: [1_000_018],
         segmentIds: [18],
     });
+    assert.deepEqual(groupSelectedAreas([99], areas), { error: "Selected rooms are no longer available." });
+    assert.deepEqual(groupSelectedAreas([16, 99], areas), { error: "Selected rooms are no longer available." });
+    assert.equal(groupSelectedAreas([], areas), null);
 });
 
 test("publishes rooms in source order with their map labels", () => {

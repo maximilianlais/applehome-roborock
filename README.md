@@ -39,7 +39,7 @@ Der aktuell gereinigte Raum und sein Fortschritt werden noch nicht live ermittel
 
 Pro Reinigung können nur Räume einer Karte ausgewählt werden. Falls erforderlich, fordert die Bridge den Roborock-Adapter auf, diese Karte zu laden, und wartet auf die Bestätigung über `deviceStatus.map_status`. Erst danach werden die Räume ausgewählt und die Segmentreinigung gestartet. Ohne Bestätigung wird kein Reinigungsbefehl gesendet.
 
-Die Räume werden in der Reihenfolge der verfügbaren Raumdaten bereitgestellt und bei mehreren bekannten Karten mit deren Namen gekennzeichnet. Apple Home bestimmt die tatsächliche Darstellung und ein mögliches Stockwerk-Auswahlfeld. Bei direkter Anmeldung liest der Adapter beim Start im Ruhezustand die gespeicherten Karten und Raumzuordnungen vom Roboter ein und stellt anschließend die ursprüngliche Karte wieder her. Schlägt das Einlesen fehl oder ist der Roboter beschäftigt, bleibt die Raumauswahl verborgen; den Adapter im Ruhezustand erneut starten.
+Die Räume werden in der Reihenfolge der verfügbaren Raumdaten bereitgestellt und bei mehreren bekannten Karten mit deren Namen gekennzeichnet. Eine Auswahl über mehrere Karten wird unmittelbar abgelehnt. Apple Home bestimmt die tatsächliche Darstellung und ein mögliches Stockwerk-Auswahlfeld. Bei direkter Anmeldung liest der Adapter beim Start im Ruhezustand die gespeicherten Karten und Raumzuordnungen vom Roboter ein und stellt anschließend die ursprüngliche Karte wieder her. Schlägt das Einlesen fehl oder ist der Roboter beschäftigt, bleibt die Raumauswahl verborgen; den Adapter im Ruhezustand erneut starten.
 
 Status- und Fehlercodes werden in Matter-Zustände übersetzt; unbekannte Roborock-Zustände werden als gestoppt gemeldet. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung.
 
@@ -87,7 +87,7 @@ The currently cleaned room and its progress are not yet tracked live. Selected r
 
 Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map and waits for `deviceStatus.map_status` to confirm it before selecting the requested rooms and starting segment cleaning. If the switch is not confirmed, no cleaning command is sent.
 
-Rooms are published in the order of the available room data and labelled with their map name when multiple maps are known. Apple Home controls the display and any floor selector. With direct login, the adapter reads saved maps and room mappings from the idle robot at startup and then restores the original map. If loading fails or the robot is busy, room selection remains hidden; restart the adapter when the robot is idle.
+Rooms are published in the order of the available room data and labelled with their map name when multiple maps are known. A selection spanning multiple maps is rejected immediately. Apple Home controls the display and any floor selector. With direct login, the adapter reads saved maps and room mappings from the idle robot at startup and then restores the original map. If loading fails or the robot is busy, room selection remains hidden; restart the adapter when the robot is idle.
 
 Status and error codes are translated to Matter states; unknown Roborock states are reported as stopped. S7 MaxV cleaning modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
 

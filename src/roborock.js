@@ -230,6 +230,9 @@ export function getMatterAreasAndMaps(areas, maps) {
 export function groupSelectedAreas(selectedAreaIds, areas) {
     const selected = new Set(selectedAreaIds ?? []);
     const matches = areas.filter(area => selected.has(area.areaId));
+    if (matches.length !== selected.size) {
+        return { error: "Selected rooms are no longer available." };
+    }
     if (!matches.length) {
         return null;
     }
