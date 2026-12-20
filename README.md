@@ -1,28 +1,84 @@
 # ioBroker Apple Home Roborock
 
-An independent Matter bridge that publishes a Roborock robot vacuum as Apple's native robotic-vacuum tile. It uses the existing `ioBroker.roborock` adapter for Roborock account access, status updates and commands; it does not depend on `ioBroker.matter`.
+[Deutsch](#deutsch) | [English](#english)
 
-## Setup
+## Deutsch
 
-1. Install this adapter in ioBroker and make sure `ioBroker.roborock` is connected to your Roborock account.
-2. In this adapter's settings, enter the Roborock adapter instance (for example `roborock.0`) and the vacuum's DUID from `Devices.<DUID>`.
-3. Keep the Matter port at `5540` unless another Matter device on this host already uses it. Set a fixed setup passcode and discriminator if you need to commission the device again after a restart.
-4. Start the adapter and add the Matter accessory in Apple Home using the setup code announced by matter.js.
+Eine eigenständige Matter-Bridge, die einen Roborock-Saugroboter als native Saugroboter-Kachel in Apple Home bereitstellt. Der Adapter nutzt `ioBroker.roborock` für den Kontozugriff, Statusmeldungen und Befehle; `ioBroker.matter` wird nicht benötigt.
 
-The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes, battery status, and (when the Roborock adapter has created floor room states) selectable maps and rooms. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
+### Voraussetzungen und Installation
 
-Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map, waits for `deviceStatus.map_status` to confirm it, selects the requested room states and starts segment cleaning. If a map switch is not confirmed, the cleaning command is not sent.
+- Node.js ab Version 22.19.0 auf dem ioBroker-Host.
+- Ein installierter `ioBroker.roborock`-Adapter, der mit dem Roborock-Konto verbunden ist.
 
-Status/error codes are translated to Matter states; unknown Roborock states are reported as stopped rather than guessed. S7 MaxV clean modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
+Auf dem angegebenen ioBroker-Host installieren:
 
-## Notes
+```sh
+iobroker url https://github.com/maximilianlais/ioBroker.AppleHome.Roborock applehome-roborock --host raspberrypi --debug
+```
 
-- This is a new, standalone adapter. It does not copy the Homebridge plugin and currently targets the Roborock V1 state/command layout used by the S7 MaxV (`roborock.vacuum.a27`).
-- Roborock adapter commands and Matter commissioning have not yet been verified against a physical S7 MaxV Ultra. In particular, resume and map-switch behavior should be confirmed on-device.
+`raspberrypi` gegebenenfalls durch den eigenen Hostnamen ersetzen. Der zusätzliche Parameter `applehome-roborock` ist wichtig: Der Repository-Name enthält einen weiteren Punkt und stimmt deshalb nicht mit dem npm-Paket `iobroker.applehome-roborock` bzw. dessen Installationsverzeichnis `node_modules/iobroker.applehome-roborock` überein. Ohne den expliziten Namen sucht der ioBroker-Controller nach einem anderen Verzeichnis und kann trotz erfolgreichem npm-Aufruf mit Fehler 25 abbrechen. Die npm-Warnungen zu Installationsskripten sind davon getrennt zu prüfen; der Fehlercode allein belegt nicht, dass sie die Ursache sind.
+
+Falls nach der Installation noch keine Instanz vorhanden ist, diese in der ioBroker-Admin-Oberfläche hinzufügen.
+
+### Einrichtung
+
+1. In den Adaptereinstellungen die Roborock-Instanz (zum Beispiel `roborock.0`) und die DUID des Saugroboters aus `Devices.<DUID>` eintragen.
+2. Den Matter-Port `5540` beibehalten, sofern er auf diesem Host nicht bereits verwendet wird. Bei Bedarf einen festen Setup-Passcode und Discriminator setzen, um die Einrichtung nach einem Neustart zu wiederholen.
+3. Den Adapter starten und das Matter-Gerät mit dem von matter.js ausgegebenen Setup-Code zu Apple Home hinzufügen.
+
+Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und Reinigungsstatus, Start/Stopp, Pause/Fortsetzen, Rückkehr zur Ladestation, Reinigungsmodi und Akkustatus bereit. Wenn der Roborock-Adapter Raumzustände angelegt hat, können auch Karten und Räume ausgewählt werden. Die Raumliste basiert auf den booleschen Zuständen `Devices.<DUID>.floors.<mapId>.<segmentId>`.
+
+Pro Reinigung können nur Räume einer Karte ausgewählt werden. Falls erforderlich, fordert die Bridge den Roborock-Adapter auf, diese Karte zu laden, und wartet auf die Bestätigung über `deviceStatus.map_status`. Erst danach werden die Räume ausgewählt und die Segmentreinigung gestartet. Ohne Bestätigung wird kein Reinigungsbefehl gesendet.
+
+Status- und Fehlercodes werden in Matter-Zustände übersetzt; unbekannte Roborock-Zustände werden als gestoppt gemeldet. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung.
+
+### Hinweise
+
+- Der neue, eigenständige Adapter kopiert nicht das Homebridge-Plugin und ist derzeit auf die Roborock-V1-Zustände und -Befehle des S7 MaxV (`roborock.vacuum.a27`) ausgelegt.
+- Die Roborock-Befehle und die Matter-Einrichtung wurden noch nicht mit einem echten S7 MaxV Ultra überprüft. Insbesondere Fortsetzen und Kartenwechsel müssen am Gerät bestätigt werden.
+- matter.js ist eine Implementierungsbibliothek und keine Matter-Zertifizierung. Die Bridge verwendet derzeit eine Entwicklungs-Vendor-ID; für ein zertifiziertes kommerzielles Produkt sind eine produktive Vendor-ID und eine CSA-Zertifizierung erforderlich.
+- Falls keine Räume oder Karten vorhanden sind, die Karten im `ioBroker.roborock`-Adapter aktualisieren und die Bridge zur Erkennung neu starten.
+
+## English
+
+An independent Matter bridge that publishes a Roborock robot vacuum as Apple's native robotic-vacuum tile. It uses `ioBroker.roborock` for account access, status updates and commands; `ioBroker.matter` is not required.
+
+### Requirements and installation
+
+- Node.js 22.19.0 or later on the ioBroker host.
+- An installed `ioBroker.roborock` adapter connected to the Roborock account.
+
+Install on the specified ioBroker host:
+
+```sh
+iobroker url https://github.com/maximilianlais/ioBroker.AppleHome.Roborock applehome-roborock --host raspberrypi --debug
+```
+
+Replace `raspberrypi` with your host name if needed. The additional `applehome-roborock` argument is important: the repository name contains an extra dot and therefore does not match the npm package `iobroker.applehome-roborock` or its installation directory, `node_modules/iobroker.applehome-roborock`. Without the explicit name, the ioBroker controller looks for a different directory and can report error 25 even when npm succeeded. Review npm's install-script warnings separately; the error code alone does not establish that they caused the failure.
+
+If no instance exists after installation, add one in the ioBroker Admin interface.
+
+### Setup
+
+1. In the adapter settings, enter the Roborock instance (for example `roborock.0`) and the vacuum's DUID from `Devices.<DUID>`.
+2. Keep the Matter port at `5540` unless it is already used on this host. Set a fixed setup passcode and discriminator if needed to commission the device again after a restart.
+3. Start the adapter and add the Matter accessory in Apple Home using the setup code announced by matter.js.
+
+The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes and battery status. When the Roborock adapter has created room states, maps and rooms can also be selected. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
+
+Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map and waits for `deviceStatus.map_status` to confirm it before selecting the requested rooms and starting segment cleaning. If the switch is not confirmed, no cleaning command is sent.
+
+Status and error codes are translated to Matter states; unknown Roborock states are reported as stopped. S7 MaxV cleaning modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
+
+### Notes
+
+- This new standalone adapter does not copy the Homebridge plugin and currently targets the Roborock V1 state and command layout used by the S7 MaxV (`roborock.vacuum.a27`).
+- Roborock commands and Matter commissioning have not yet been verified against a physical S7 MaxV Ultra. In particular, resume and map-switch behavior should be confirmed on-device.
 - matter.js is an implementation library, not a Matter certification. The bridge currently uses the development vendor ID; a production vendor ID and CSA certification are required for a certified commercial product.
-- If no room/floor states exist yet, refresh the robot's maps in `ioBroker.roborock` and restart this bridge to discover them.
+- If no room or floor states exist, refresh the robot's maps in `ioBroker.roborock` and restart the bridge to discover them.
 
-## Development
+## Entwicklung / Development
 
 ```sh
 npm install
