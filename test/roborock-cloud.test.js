@@ -5,7 +5,47 @@ import {
     getStatusFromPayload,
     requiresRoborockTwoStep,
     RoborockTwoStepRequiredError,
+    RoborockCloudClient,
 } from "../src/roborock-cloud.js";
+
+test("correlates robot replies with the requesting device and request ID", async () => {
+    const client = new RoborockCloudClient({});
+    client.connected = true;
+    client.userData = { rriot: { u: "user" } };
+    client.mqttClient = { publish(_topic, _packet, _options, callback) { callback(); } };
+    const request = client.request({ duid: "one", localKey: "test-key" }, "get_room_mapping", []);
+    const id = client.messageId;
+    client.handleReply("other", { dps: { 102: JSON.stringify({ id, result: [[99, 99]] }) } });
+    client.handleReply("one", { dps: { 102: JSON.stringify({ id, result: [[16, 101]] }) } });
+    assert.deepEqual(await request, [[16, 101]]);
+    assert.equal(client.pendingRequests.size, 0);
+});
+
+test("rejects robot errors and times out unanswered requests", async () => {
+    const client = new RoborockCloudClient({});
+    client.connected = true;
+    client.userData = { rriot: { u: "user" } };
+    client.mqttClient = { publish(_topic, _packet, _options, callback) { callback(); } };
+    const rejected = client.request({ duid: "one", localKey: "test-key" }, "load_multi_map", [1]);
+    client.handleReply("one", { dps: { 102: JSON.stringify({ id: client.messageId, error: { code: -1 } }) } });
+    await assert.rejects(rejected, /returned an error/);
+    await assert.rejects(client.request({ duid: "one", localKey: "test-key" }, "get_status", [], 5), /timed out/);
+    assert.equal(client.pendingRequests.size, 0);
+});
+
+test("cleans up pending requests when publishing fails or the connection closes", async () => {
+    const client = new RoborockCloudClient({});
+    client.connected = true;
+    client.userData = { rriot: { u: "user" } };
+    client.mqttClient = { publish() { throw new Error("offline"); } };
+    await assert.rejects(client.request({ duid: "one", localKey: "test-key" }, "get_status", []), /offline/);
+    assert.equal(client.pendingRequests.size, 0);
+    client.mqttClient = { publish() {} };
+    const pending = client.request({ duid: "one", localKey: "test-key" }, "get_status", []);
+    client.rejectPendingRequests("connection closed");
+    await assert.rejects(pending, /connection closed/);
+    assert.equal(client.pendingRequests.size, 0);
+});
 
 test("extracts V1 live status fields without confusing suction and charge status", () => {
     assert.deepEqual(getStatusFromPayload({

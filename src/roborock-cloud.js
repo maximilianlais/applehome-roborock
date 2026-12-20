@@ -132,6 +132,7 @@ export class RoborockCloudClient {
         this.messageId = 300;
         this.devices = [];
         this.statusQueue = Promise.resolve();
+        this.pendingRequests = new Map();
         this.loginApi = null;
         this.pollTimer = null;
         this.stopRequested = false;
@@ -384,7 +385,10 @@ export class RoborockCloudClient {
             });
         });
 
-        this.mqttClient.on("close", () => { this.connected = false; });
+        this.mqttClient.on("close", () => {
+            this.connected = false;
+            this.rejectPendingRequests("Roborock MQTT connection closed.");
+        });
         this.mqttClient.on("reconnect", () => { this.connected = false; });
         this.mqttClient.on("connect", () => { this.connected = true; });
         this.mqttClient.on("message", (_topic, message) => this.handleMqttMessage(message, onStatus));
@@ -426,6 +430,7 @@ export class RoborockCloudClient {
                 }
                 let status;
                 try {
+                    this.handleReply(device.duid, payload);
                     status = getStatusFromPayload(payload);
                 } catch {
                     this.logStatusError(new Error("Invalid Roborock status reply."));
@@ -448,6 +453,27 @@ export class RoborockCloudClient {
             this.adapter.log.warn(message);
         } else {
             console.warn(message);
+        }
+    }
+
+    handleReply(duid, payload) {
+        const raw = payload?.dps?.[102];
+        if (!raw) {
+            return;
+        }
+        const reply = typeof raw === "string" ? JSON.parse(raw) : raw;
+        const pending = this.pendingRequests.get(reply?.id);
+        if (!pending || pending.duid !== duid) {
+            return;
+        }
+        this.pendingRequests.delete(reply.id);
+        clearTimeout(pending.timer);
+        if (reply.error) {
+            pending.reject(new Error(`Roborock ${pending.method} returned an error.`));
+        } else if (!Object.hasOwn(reply, "result")) {
+            pending.reject(new Error(`Roborock ${pending.method} returned no result.`));
+        } else {
+            pending.resolve(reply.result);
         }
     }
 
@@ -481,8 +507,45 @@ export class RoborockCloudClient {
         });
     }
 
+    async request(device, method, params, timeoutMs = 10000) {
+        if (!this.connected || !this.mqttClient) {
+            throw new Error("Roborock MQTT connection is unavailable.");
+        }
+        const packet = this.buildRequest(device, method, params);
+        const id = this.messageId;
+        const topic = `rr/m/i/${this.userData.rriot.u}/${this.mqttUser}/${device.duid}`;
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this.pendingRequests.delete(id);
+                reject(new Error(`Roborock ${method} timed out.`));
+            }, timeoutMs);
+            this.pendingRequests.set(id, { duid: device.duid, method, timer, resolve, reject });
+            const onPublish = error => {
+                if (error && this.pendingRequests.has(id)) {
+                    clearTimeout(timer);
+                    this.pendingRequests.delete(id);
+                    reject(error);
+                }
+            };
+            try {
+                this.mqttClient.publish(topic, packet, { qos: 1 }, onPublish);
+            } catch (error) {
+                onPublish(error);
+            }
+        });
+    }
+
+    rejectPendingRequests(message) {
+        for (const pending of this.pendingRequests.values()) {
+            clearTimeout(pending.timer);
+            pending.reject(new Error(message));
+        }
+        this.pendingRequests.clear();
+    }
+
     async stop() {
         this.stopRequested = true;
+        this.rejectPendingRequests("Roborock client stopped.");
         if (this.pollTimer) {
             clearInterval(this.pollTimer);
             this.pollTimer = null;

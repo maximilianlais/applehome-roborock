@@ -89,3 +89,61 @@ test("status updates do not reset room progress without evidence", async () => {
 
     assert.equal(writes.some(state => "progress" in state || "currentArea" in state), false);
 });
+
+function directMapBridge() {
+    const calls = [];
+    let activeMap = 0;
+    let robotState = 8;
+    const bridge = new RoborockMatterBridge({ config: {}, log: { warn() {} } });
+    bridge.cloudDevice = { duid: "test" };
+    bridge.cloudClient = {
+        homeData: { rooms: [{ id: 101, name: "Küche" }, { id: 102, name: "Bad" }] },
+        async request(_device, method, params) {
+            calls.push([method, params]);
+            if (method === "get_status") return [{ state: robotState, map_status: activeMap << 2 }];
+            if (method === "get_multi_maps_list") return [{ map_info: [
+                { mapFlag: 0, name: "Erdgeschoss" }, { mapFlag: 1, name: "Obergeschoss" },
+            ] }];
+            if (method === "load_multi_map") { activeMap = params[0]; return ["ok"]; }
+            if (method === "get_room_mapping") return activeMap === 0 ? [[16, 101]] : [[16, 102]];
+            if (method === "app_segment_clean") return ["ok"];
+            throw new Error(`Unexpected request: ${method}`);
+        },
+    };
+    return { bridge, calls, setState: value => { robotState = value; }, activeMap: () => activeMap };
+}
+
+test("loads confirmed rooms for each map and restores the original map", async () => {
+    const { bridge, calls, activeMap } = directMapBridge();
+    await bridge.loadDirectAreas();
+    assert.deepEqual(bridge.maps, [{ mapId: 0, name: "Erdgeschoss" }, { mapId: 1, name: "Obergeschoss" }]);
+    assert.deepEqual(bridge.areas.map(area => [area.mapId, area.segmentId, area.name]), [
+        [0, 16, "Küche"], [1, 16, "Bad"],
+    ]);
+    assert.deepEqual(calls.filter(([method]) => method === "load_multi_map").map(([, args]) => args), [[1], [0]]);
+    assert.equal(activeMap(), 0);
+    await bridge.startRoomCleaning({ mapId: 1, segmentIds: [16] });
+    assert.equal(activeMap(), 1);
+    assert.deepEqual(calls.at(-1), ["app_segment_clean", [[16]]]);
+});
+
+test("never switches maps or publishes guessed rooms while the robot is busy", async () => {
+    const { bridge, calls, setState } = directMapBridge();
+    setState(5);
+    await assert.rejects(bridge.loadDirectAreas(), /busy/);
+    await assert.rejects(bridge.startRoomCleaning({ mapId: 1, segmentIds: [16] }), /busy/);
+    assert.deepEqual(bridge.areas, []);
+    assert.ok(!calls.some(([method]) => method === "load_multi_map" || method === "app_segment_clean"));
+});
+
+test("restores the original map and leaves room selection empty if mapping fails", async () => {
+    const { bridge, activeMap } = directMapBridge();
+    const request = bridge.cloudClient.request;
+    bridge.cloudClient.request = async (...args) => {
+        if (args[1] === "get_room_mapping" && activeMap() === 1) throw new Error("no reply");
+        return request(...args);
+    };
+    await assert.rejects(bridge.loadDirectAreas(), /no reply/);
+    assert.equal(activeMap(), 0);
+    assert.deepEqual(bridge.areas, []);
+});

@@ -157,14 +157,6 @@ export class RoborockMatterBridge {
                 throw new Error(`Roborock device ${deviceId} was not found in the account.`);
             }
             this.status = { name: this.cloudDevice.name };
-            this.areas = (this.cloudClient.homeData?.rooms || []).map(room => ({
-                areaId: Number(room.id),
-                mapId: 0,
-                name: room.name || `Room ${room.id}`,
-                objectId: "",
-                segmentId: Number(room.id),
-            }));
-            this.maps = [{ mapId: 0, name: "Map" }];
             await this.cloudClient.connectMqtt(async (duid, status) => {
                 if (duid !== deviceId) {
                     return;
@@ -172,6 +164,14 @@ export class RoborockMatterBridge {
                 this.status = { ...this.status, ...status };
                 await this.updateMatterState(this.status);
             });
+            try {
+                await this.loadDirectAreas();
+            } catch (error) {
+                this.adapter.log.warn(`Roborock room maps are unavailable; room selection will be hidden: ${error}`);
+            }
+            if (this.stopped) {
+                return;
+            }
             await this.createMatterNode(deviceId);
             await this.updateMatterState(this.status);
             await this.node.start();
@@ -197,6 +197,95 @@ export class RoborockMatterBridge {
         } catch (error) {
             this.adapter.log.warn(`Could not poll Roborock status: ${error}`);
         }
+    }
+
+    async readDirectStatus() {
+        const result = await this.cloudClient.request(this.cloudDevice, "get_status", []);
+        const status = Array.isArray(result) ? result[0] : null;
+        if (!status || typeof status !== "object" || !Number.isInteger(status.state) ||
+            !Number.isInteger(status.map_status) || status.map_status < 0 || status.map_status >= 250) {
+            throw new Error("Roborock did not report a valid state and active map.");
+        }
+        this.status = { ...this.status, ...status };
+        return { state: status.state, mapId: status.map_status >> 2 };
+    }
+
+    async switchDirectMap(mapId) {
+        const current = await this.readDirectStatus();
+        if (current.mapId === mapId) {
+            return;
+        }
+        if (![3, 8, 100].includes(current.state)) {
+            throw new Error("Cannot switch maps while the robot is busy.");
+        }
+        await this.cloudClient.request(this.cloudDevice, "load_multi_map", [mapId]);
+        for (let attempt = 0; attempt < 20; attempt++) {
+            const status = await this.readDirectStatus();
+            if (status.mapId === mapId) {
+                return;
+            }
+            if (![3, 8, 100].includes(status.state)) {
+                throw new Error("Robot became busy while switching maps.");
+            }
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        throw new Error(`Roborock did not confirm map ${mapId}.`);
+    }
+
+    async loadDirectAreas() {
+        const initial = await this.readDirectStatus();
+        if (![3, 8, 100].includes(initial.state)) {
+            throw new Error("Robot is busy; restart the adapter when it is idle to load rooms.");
+        }
+        const result = await this.cloudClient.request(this.cloudDevice, "get_multi_maps_list", []);
+        const mapInfo = Array.isArray(result) ? result[0]?.map_info : null;
+        if (!Array.isArray(mapInfo) || !mapInfo.length) {
+            throw new Error("Roborock did not return a map list.");
+        }
+        const maps = [];
+        const areas = [];
+        const seenMaps = new Set();
+        const roomNames = new Map((this.cloudClient.homeData?.rooms || []).map(room => [String(room.id), room.name]));
+        try {
+            for (const map of mapInfo) {
+                const mapId = map?.mapFlag;
+                if (!Number.isInteger(mapId) || mapId < 0 || seenMaps.has(mapId)) {
+                    throw new Error("Roborock returned an invalid or duplicate map ID.");
+                }
+                seenMaps.add(mapId);
+                await this.switchDirectMap(mapId);
+                const mapping = await this.cloudClient.request(this.cloudDevice, "get_room_mapping", []);
+                const after = await this.readDirectStatus();
+                if (after.mapId !== mapId || ![3, 8, 100].includes(after.state) || !Array.isArray(mapping)) {
+                    throw new Error(`Could not verify room mapping for map ${mapId}.`);
+                }
+                const mapped = [];
+                for (const entry of mapping) {
+                    if (!Array.isArray(entry) || entry.length < 2 || !Number.isInteger(entry[0]) ||
+                        entry[0] < 0 || entry[0] >= 1_000_000 ||
+                        mapped.some(area => area.segmentId === entry[0])) {
+                        throw new Error(`Roborock returned invalid room mapping for map ${mapId}.`);
+                    }
+                    const areaId = mapId * 1_000_000 + entry[0];
+                    if (!Number.isSafeInteger(areaId) || areaId > 0xffffffff ||
+                        areas.some(area => area.areaId === areaId)) {
+                        throw new Error(`Room ID is out of range or duplicated on map ${mapId}.`);
+                    }
+                    mapped.push({
+                        areaId, mapId, segmentId: entry[0], objectId: "",
+                        name: roomNames.get(String(entry[1])) || `Room ${entry[1]}`,
+                    });
+                }
+                if (mapped.length) {
+                    maps.push({ mapId, name: typeof map.name === "string" && map.name.trim() ? map.name : `Map ${mapId}` });
+                    areas.push(...mapped);
+                }
+            }
+        } finally {
+            await this.switchDirectMap(initial.mapId);
+        }
+        this.maps = maps;
+        this.areas = areas;
     }
 
     deviceName(deviceId) {
@@ -386,7 +475,8 @@ export class RoborockMatterBridge {
 
     async startRoomCleaning(selection) {
         if (this.cloudClient && this.cloudDevice) {
-            await this.cloudClient.sendRequest(this.cloudDevice, "app_segment_clean", [selection.segmentIds]);
+            await this.switchDirectMap(selection.mapId);
+            await this.cloudClient.request(this.cloudDevice, "app_segment_clean", [selection.segmentIds]);
             return;
         }
         const currentMap = this.currentMapId();
