@@ -11,6 +11,27 @@ const REGION_CONFIG = {
 
 const SALT = "TXdfu$jyZ#TZHsg4";
 
+export function getRoborockDeviceOptions(devices) {
+    const seen = new Set();
+    return (Array.isArray(devices) ? devices : [])
+        .filter(device => {
+            const duid = typeof device?.duid === "string" ? device.duid.trim() : "";
+            if (!duid || seen.has(duid)) {
+                return false;
+            }
+            seen.add(duid);
+            return true;
+        })
+        .map(device => {
+            const duid = device.duid.trim();
+            const name = typeof device.name === "string" ? device.name.trim() : "";
+            return {
+                value: duid,
+                label: name ? `${name} (${duid})` : duid,
+            };
+        });
+}
+
 function md5hex(value) {
     return crypto.createHash("md5").update(value).digest("hex");
 }
@@ -54,8 +75,8 @@ function requireCrc32(buffer) {
 }
 
 export class RoborockCloudClient {
-    constructor(adapter) {
-        this.adapter = adapter;
+    constructor(config) {
+        this.config = config;
         this.userData = null;
         this.realApi = null;
         this.homeData = null;
@@ -70,9 +91,9 @@ export class RoborockCloudClient {
     }
 
     async login() {
-        const username = String(this.adapter.config.username || "").trim();
-        const password = String(this.adapter.config.password || "");
-        const region = String(this.adapter.config.region || "eu").trim().toLowerCase();
+        const username = String(this.config.username || "").trim();
+        const password = String(this.config.password || "");
+        const region = String(this.config.region || "eu").trim().toLowerCase();
         const regionConfig = REGION_CONFIG[region] || REGION_CONFIG.eu;
         if (!username || !password) {
             throw new Error("Configure Roborock email and password.");

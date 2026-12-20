@@ -18,12 +18,14 @@
     "username": {
       "type": "text",
       "label": "Roborock account email",
-      "default": ""
+      "default": "",
+      "hidden": "data.loginMethod !== 'cloud'"
     },
     "password": {
       "type": "password",
       "label": "Roborock account password",
-      "default": ""
+      "default": "",
+      "hidden": "data.loginMethod !== 'cloud'"
     },
     "region": {
       "type": "select",
@@ -34,17 +36,41 @@
         { "value": "us", "label": "United States" },
         { "value": "cn", "label": "China" },
         { "value": "asia", "label": "Asia" }
-      ]
+      ],
+      "hidden": "data.loginMethod !== 'cloud'"
+    },
+    "_testLogin": {
+      "type": "sendTo",
+      "command": "testRoborockLogin",
+      "label": "Test Roborock login",
+      "icon": "auth",
+      "showProcess": true,
+      "timeout": 60000,
+      "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\"}",
+      "hidden": "data.loginMethod !== 'cloud'"
     },
     "sourceInstance": {
       "type": "text",
       "label": "Roborock adapter instance",
-      "default": "roborock.0"
+      "default": "roborock.0",
+      "hidden": "data.loginMethod !== 'adapter'"
     },
     "deviceId": {
       "type": "text",
       "label": "Roborock device ID (DUID)",
-      "default": ""
+      "default": "",
+      "hidden": "data.loginMethod !== 'adapter'"
+    },
+    "selectedDeviceId": {
+      "type": "selectSendTo",
+      "command": "getRoborockDevices",
+      "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\"}",
+      "alsoDependsOn": ["username", "password", "region"],
+      "manual": true,
+      "noTranslation": true,
+      "label": "Roborock device",
+      "default": "",
+      "hidden": "data.loginMethod !== 'cloud'"
     },
     "deviceName": {
       "type": "text",

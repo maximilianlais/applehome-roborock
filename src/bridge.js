@@ -116,19 +116,19 @@ export class RoborockMatterBridge {
     }
 
     async startDirect() {
-        const deviceId = String(this.adapter.config.deviceId || "").trim();
+        const deviceId = String(this.adapter.config.selectedDeviceId || this.adapter.config.deviceId || "").trim();
         if (!/^[\w-]+$/.test(deviceId)) {
             this.adapter.log.error("Configure a Roborock device DUID.");
             return;
         }
         try {
-            this.cloudClient = new RoborockCloudClient(this.adapter);
+            this.cloudClient = new RoborockCloudClient(this.adapter.config);
             const devices = await this.cloudClient.login();
             this.cloudDevice = devices.find(device => device.duid === deviceId);
             if (!this.cloudDevice) {
                 throw new Error(`Roborock device ${deviceId} was not found in the account.`);
             }
-            this.status = {};
+            this.status = { name: this.cloudDevice.name };
             this.areas = (this.cloudClient.homeData?.rooms || []).map(room => ({
                 areaId: Number(room.id),
                 mapId: 0,
@@ -241,7 +241,7 @@ export class RoborockMatterBridge {
                 hardwareVersion: 1,
                 hardwareVersionString: "1",
                 softwareVersion: 1,
-                softwareVersionString: "0.2.0",
+                softwareVersionString: "0.3.0",
                 reachable: true,
             },
         });
