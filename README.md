@@ -13,7 +13,7 @@ The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and ope
 
 Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map, waits for `deviceStatus.map_status` to confirm it, selects the requested room states and starts segment cleaning. If a map switch is not confirmed, the cleaning command is not sent.
 
-Status/error codes are translated to Matter states; unknown Roborock states are reported as stopped rather than guessed. S7 MaxV family clean modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo, Max and Max+.
+Status/error codes are translated to Matter states; unknown Roborock states are reported as stopped rather than guessed. S7 MaxV clean modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
 
 ## Notes
 

@@ -5,7 +5,7 @@ import {
     RvcRunModeServer,
     RvcCleanModeServer,
 } from "@matter/main/behaviors";
-import { ModeBase, OperationalState, RvcRunMode, RvcCleanMode } from "@matter/main/clusters";
+import { ModeBase, OperationalState, RvcOperationalState, RvcRunMode, RvcCleanMode } from "@matter/main/clusters";
 
 const CompletingOperationalStateServer = RvcOperationalStateServer.enable({
     events: { operationCompletion: true },
@@ -22,11 +22,14 @@ export class RoborockOperationalStateServer extends CompletingOperationalStateSe
         const result = super.initialize();
         this.reactTo(this.events.operationalState$Changed, (state, previousState) => {
             const wasOperating =
-                previousState === 1 || previousState === 2;
-            const isOperating = state === 1 || state === 2;
+                previousState === RvcOperationalState.OperationalState.Running ||
+                previousState === RvcOperationalState.OperationalState.Paused;
+            const isOperating =
+                state === RvcOperationalState.OperationalState.Running ||
+                state === RvcOperationalState.OperationalState.Paused;
             if (wasOperating && !isOperating) {
                 const completionErrorCode =
-                    state === 3
+                    state === RvcOperationalState.OperationalState.Error
                         ? this.state.operationalError.errorStateId
                         : OperationalState.ErrorState.NoError;
                 return this.events.operationCompletion.emit({ completionErrorCode }, this.context);

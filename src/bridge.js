@@ -1,4 +1,3 @@
-import { randomInt } from "node:crypto";
 import { DeviceTypeId, ServerNode, VendorId } from "@matter/main";
 import { PowerSourceServer } from "@matter/main/behaviors";
 import { ModeBase, OperationalState, PowerSource, RvcCleanMode, RvcOperationalState, RvcRunMode, ServiceArea } from "@matter/main/clusters";
@@ -28,9 +27,16 @@ const DEFAULT_OPERATIONAL_STATES = [
     RvcOperationalState.OperationalState.Paused,
     RvcOperationalState.OperationalState.Error,
     RvcOperationalState.OperationalState.SeekingCharger,
+    RvcOperationalState.OperationalState.EmptyingDustBin,
+    RvcOperationalState.OperationalState.CleaningMop,
+    RvcOperationalState.OperationalState.UpdatingMaps,
     RvcOperationalState.OperationalState.Charging,
     RvcOperationalState.OperationalState.Docked,
 ];
+const RoborockServiceAreaServer = ServiceAreaServer.withFeatures(
+    ServiceArea.Feature.Maps,
+    ServiceArea.Feature.ProgressReporting,
+);
 
 function matterSetupValues(config) {
     const passcode = Number(config.passcode);
@@ -38,10 +44,10 @@ function matterSetupValues(config) {
     return {
         passcode: Number.isInteger(passcode) && passcode >= 1_000_000 && passcode <= 99_999_998
             ? passcode
-            : randomInt(1_000_000, 99_999_999),
+            : -1,
         discriminator: Number.isInteger(discriminator) && discriminator >= 0 && discriminator <= 4095
             ? discriminator
-            : randomInt(0, 4096),
+            : -1,
     };
 }
 
@@ -69,7 +75,6 @@ export class RoborockMatterBridge {
         this.status = {};
         this.areas = [];
         this.maps = [];
-        this.lastAreaSelection = [];
         this.stopped = false;
         this.statusPrefix = "";
     }
@@ -93,7 +98,7 @@ export class RoborockMatterBridge {
             await this.updateMatterState(this.status);
             await this.node.start();
             this.adapter.log.info(
-                `Matter vacuum "${this.deviceName(deviceId)}" is ready on port ${this.node.network.port}. Pair it with Apple Home using the Matter setup code printed by matter.js.`,
+                `Matter vacuum "${this.deviceName(deviceId)}" is ready on port ${Number(this.adapter.config.matterPort) || 5540}. Pair it with Apple Home using the setup code printed by matter.js.`,
             );
         } catch (error) {
             this.adapter.log.error(`Could not start the Matter bridge: ${error?.stack || error}`);
@@ -134,8 +139,9 @@ export class RoborockMatterBridge {
         try {
             const floors = await this.adapter.getForeignObjectsAsync(`${this.deviceRoot}.floors.*`, "folder");
             const floorObjects = await this.adapter.getForeignObjectsAsync(`${this.deviceRoot}.floors.*.*`, "state");
-            this.areas = buildAreas(floorObjects, floors).areas;
-            this.maps = buildAreas(floorObjects, floors).maps;
+            const result = buildAreas(floorObjects, floors);
+            this.areas = result.areas;
+            this.maps = result.maps;
         } catch (error) {
             this.adapter.log.warn(`Roborock room maps are unavailable; room selection will be hidden: ${error}`);
             this.areas = [];
@@ -163,7 +169,7 @@ export class RoborockMatterBridge {
                 vendorName: "Roborock",
                 vendorId: VendorId(0xfff1),
                 productName: "Roborock Robot Vacuum",
-                productLabel: "Roborock Robot Vacuum",
+                productLabel: "Robot Vacuum",
                 productId: 0x8001,
                 nodeLabel: name,
                 serialNumber: deviceId.slice(0, 32),
@@ -180,8 +186,8 @@ export class RoborockMatterBridge {
             RoborockOperationalStateServer,
             RoborockRunModeServer,
             RoborockCleanModeServer,
-            ...(this.areas.length ? [ServiceAreaServer] : []),
-            PowerSourceServer.with(PowerSource.Feature.Battery, PowerSource.Feature.Rechargeable),
+            ...(this.areas.length ? [RoborockServiceAreaServer] : []),
+            PowerSourceServer.withFeatures(PowerSource.Feature.Battery, PowerSource.Feature.Rechargeable),
         );
         const supportedAreas = this.areas.map(area => ({
             areaId: area.areaId,
@@ -247,11 +253,6 @@ export class RoborockMatterBridge {
         this.endpoint.eventsOf(RoborockOperationalStateServer).goHomeTriggered.on(() => this.sendCommand("app_charge"));
         this.endpoint.eventsOf(RoborockRunModeServer).modeSelected.on(mode => this.handleRunMode(mode));
         this.endpoint.eventsOf(RoborockCleanModeServer).modeSelected.on(mode => this.handleCleanMode(mode));
-        if (this.areas.length) {
-            this.endpoint.events.serviceArea.selectedAreas$Changed.on(areas => {
-                this.lastAreaSelection = [...areas];
-            });
-        }
     }
 
     async onForeignStateChange(id, state) {
@@ -293,7 +294,7 @@ export class RoborockMatterBridge {
                 totalOperationalTime: null,
                 estimatedTime: null,
             }));
-            await this.endpoint.setStateOf(ServiceAreaServer, { currentArea: null, progress });
+            await this.endpoint.setStateOf(RoborockServiceAreaServer, { currentArea: null, progress });
         }
     }
 
@@ -305,7 +306,7 @@ export class RoborockMatterBridge {
         if (mode !== MatterRunMode.CLEANING) {
             return;
         }
-        const selected = this.areas.length ? this.endpoint.stateOf(ServiceAreaServer).selectedAreas : [];
+        const selected = this.areas.length ? this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas : [];
         const areaSelection = groupSelectedAreas(selected, this.areas);
         if (areaSelection?.error) {
             this.adapter.log.warn(areaSelection.error);
@@ -374,7 +375,7 @@ export class RoborockMatterBridge {
     }
 
     async resumeCleaning() {
-        const selected = this.areas.length ? this.endpoint.stateOf(ServiceAreaServer).selectedAreas : [];
+        const selected = this.areas.length ? this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas : [];
         await this.sendCommand(selected.length ? "resume_segment_clean" : "app_start");
     }
 

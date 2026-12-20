@@ -27,15 +27,5 @@
     "@iobroker/adapter-core": "^3.4.3",
     "@matter/main": "^0.18.2"
   },
-  "files": [
-    "admin/",
-    "io-package.json",
-    "LICENSE",
-    "main.js",
-    "src/"
-  ],
-  "dependencies": {
-    "@iobroker/adapter-core": "^3.5.0",
-    "@matter/main": "^0.18.2"
-  }
+  "files": ["admin/", "io-package.json", "LICENSE", "main.js", "src/"]
 }
