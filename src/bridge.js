@@ -70,6 +70,11 @@ function matterModes() {
 export class RoborockMatterBridge {
     constructor(adapter) {
         this.adapter = adapter;
+        this.config = {
+            ...adapter.config,
+            ...(adapter.config.roborock || {}),
+            ...(adapter.config.matter || {}),
+        };
         this.node = undefined;
         this.endpoint = undefined;
         this.deviceRoot = "";
@@ -83,13 +88,30 @@ export class RoborockMatterBridge {
         this.statusPollTimer = null;
     }
 
+    getMatterPairingCode() {
+        return this.node?.state?.commissioning?.pairingCodes?.qrPairingCode || "";
+    }
+
+    getMatterConnectionStatus() {
+        if (!this.node) {
+            return "Matter bridge is not running.";
+        }
+
+        const sessions = Object.values(this.node.state?.sessions?.sessions || {})
+            .filter(session => session.fabric);
+        if (!sessions.length) {
+            return "No Matter controller connected.";
+        }
+        return `Connected Matter controller(s): ${sessions.length}.`;
+    }
+
     async start() {
-        if (String(this.adapter.config.loginMethod || "cloud") === "cloud") {
+        if (String(this.config.loginMethod || "cloud") === "cloud") {
             await this.startDirect();
             return;
         }
-        const sourceInstance = String(this.adapter.config.sourceInstance || "roborock.0").trim();
-        const deviceId = String(this.adapter.config.deviceId || "").trim();
+        const sourceInstance = String(this.config.sourceInstance || "roborock.0").trim();
+        const deviceId = String(this.config.deviceId || "").trim();
         if (!/^[\w-]+\.\d+$/.test(sourceInstance) || !/^[\w-]+$/.test(deviceId)) {
             this.adapter.log.error("Configure a Roborock adapter instance (for example roborock.0) and a device DUID.");
             return;
@@ -106,7 +128,7 @@ export class RoborockMatterBridge {
             await this.updateMatterState(this.status);
             await this.node.start();
             this.adapter.log.info(
-                `Matter vacuum "${this.deviceName(deviceId)}" is ready on port ${Number(this.adapter.config.matterPort) || 5540}. Pair it with Apple Home using the setup code printed by matter.js.`,
+                `Matter vacuum "${this.deviceName(deviceId)}" is ready on port ${Number(this.config.matterPort) || 5540}. Pair it with Apple Home using the setup code printed by matter.js.`,
             );
         } catch (error) {
             this.adapter.log.error(`Could not start the Matter bridge: ${error?.stack || error}`);
@@ -116,13 +138,13 @@ export class RoborockMatterBridge {
     }
 
     async startDirect() {
-        const deviceId = String(this.adapter.config.selectedDeviceId || this.adapter.config.deviceId || "").trim();
+        const deviceId = String(this.config.selectedDeviceId || this.config.deviceId || "").trim();
         if (!/^[\w-]+$/.test(deviceId)) {
             this.adapter.log.error("Configure a Roborock device DUID.");
             return;
         }
         try {
-            this.cloudClient = new RoborockCloudClient(this.adapter.config, this.adapter);
+            this.cloudClient = new RoborockCloudClient(this.config, this.adapter);
             const devices = await this.cloudClient.login();
             await this.cloudClient.persistSession();
             this.cloudDevice = devices.find(device => device.duid === deviceId);
@@ -173,7 +195,7 @@ export class RoborockMatterBridge {
     }
 
     deviceName(deviceId) {
-        return String(this.adapter.config.deviceName || this.status.name || `Roborock ${deviceId}`).trim();
+        return String(this.config.deviceName || this.status.name || `Roborock ${deviceId}`).trim();
     }
 
     async readStatus() {
@@ -215,14 +237,14 @@ export class RoborockMatterBridge {
     }
 
     async createMatterNode(deviceId) {
-        const setup = matterSetupValues(this.adapter.config);
+        const setup = matterSetupValues(this.config);
         const name = this.deviceName(deviceId);
         const nodeId = `roborock-${deviceId.replace(/[^\w-]/g, "-")}`.slice(0, 32);
         const deviceType = RoboticVacuumCleanerDevice.deviceType;
         this.node = await ServerNode.create({
             id: nodeId,
             network: {
-                port: Number(this.adapter.config.matterPort) || 5540,
+                port: Number(this.config.matterPort) || 5540,
                 ble: false,
             },
             commissioning: setup,
@@ -242,7 +264,7 @@ export class RoborockMatterBridge {
                 hardwareVersion: 1,
                 hardwareVersionString: "1",
                 softwareVersion: 1,
-                softwareVersionString: "0.3.2",
+                softwareVersionString: "0.3.3",
                 reachable: true,
             },
         });

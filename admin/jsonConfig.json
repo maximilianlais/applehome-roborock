@@ -1,109 +1,135 @@
 {
-  "type": "panel",
+  "type": "tabs",
   "i18n": true,
   "items": {
-    "_intro": {
-      "type": "text",
-      "text": "Authenticate directly with Roborock or connect to an existing ioBroker.roborock adapter."
+    "roborock": {
+      "type": "panel",
+      "label": "Roborock",
+      "items": {
+        "_intro": {
+          "type": "text",
+          "text": "Authenticate directly with Roborock or connect to an existing ioBroker.roborock adapter."
+        },
+        "loginMethod": {
+          "type": "select",
+          "label": "Roborock authentication",
+          "default": "cloud",
+          "options": [
+            { "value": "cloud", "label": "Direct Roborock login (email/password)" },
+            { "value": "adapter", "label": "Existing ioBroker.roborock adapter" }
+          ]
+        },
+        "username": {
+          "type": "text",
+          "label": "Roborock account email",
+          "default": "",
+          "hidden": "data.loginMethod !== 'cloud'"
+        },
+        "password": {
+          "type": "password",
+          "label": "Roborock account password",
+          "default": "",
+          "hidden": "data.loginMethod !== 'cloud'"
+        },
+        "region": {
+          "type": "select",
+          "label": "Roborock region",
+          "default": "eu",
+          "options": [
+            { "value": "eu", "label": "Europe" },
+            { "value": "us", "label": "United States" },
+            { "value": "cn", "label": "China" },
+            { "value": "asia", "label": "Asia" }
+          ],
+          "hidden": "data.loginMethod !== 'cloud'"
+        },
+        "_verificationCode": {
+          "type": "text",
+          "label": "Temporary Roborock email verification code",
+          "default": "",
+          "maxLength": 6,
+          "hidden": "data.loginMethod !== 'cloud'"
+        },
+        "_testLogin": {
+          "type": "sendTo",
+          "command": "testRoborockLogin",
+          "label": "Test Roborock login",
+          "icon": "auth",
+          "showProcess": true,
+          "timeout": 60000,
+          "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\",\"verificationCode\":\"${data._verificationCode}\"}",
+          "hidden": "data.loginMethod !== 'cloud'"
+        },
+        "sourceInstance": {
+          "type": "text",
+          "label": "Roborock adapter instance",
+          "default": "roborock.0",
+          "hidden": "data.loginMethod !== 'adapter'"
+        },
+        "deviceId": {
+          "type": "text",
+          "label": "Roborock device ID (DUID)",
+          "default": "",
+          "hidden": "data.loginMethod !== 'adapter'"
+        },
+        "selectedDeviceId": {
+          "type": "selectSendTo",
+          "command": "getRoborockDevices",
+          "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\",\"verificationCode\":\"${data._verificationCode}\"}",
+          "alsoDependsOn": ["username", "password", "region", "_verificationCode"],
+          "manual": true,
+          "noTranslation": true,
+          "label": "Roborock device",
+          "default": "",
+          "hidden": "data.loginMethod !== 'cloud'"
+        },
+        "deviceName": {
+          "type": "text",
+          "label": "Name shown in Apple Home (optional)",
+          "default": ""
+        }
+      }
     },
-    "loginMethod": {
-      "type": "select",
-      "label": "Roborock authentication",
-      "default": "cloud",
-      "options": [
-        { "value": "cloud", "label": "Direct Roborock login (email/password)" },
-        { "value": "adapter", "label": "Existing ioBroker.roborock adapter" }
-      ]
-    },
-    "username": {
-      "type": "text",
-      "label": "Roborock account email",
-      "default": "",
-      "hidden": "data.loginMethod !== 'cloud'"
-    },
-    "password": {
-      "type": "password",
-      "label": "Roborock account password",
-      "default": "",
-      "hidden": "data.loginMethod !== 'cloud'"
-    },
-    "region": {
-      "type": "select",
-      "label": "Roborock region",
-      "default": "eu",
-      "options": [
-        { "value": "eu", "label": "Europe" },
-        { "value": "us", "label": "United States" },
-        { "value": "cn", "label": "China" },
-        { "value": "asia", "label": "Asia" }
-      ],
-      "hidden": "data.loginMethod !== 'cloud'"
-    },
-    "_verificationCode": {
-      "type": "text",
-      "label": "Temporary Roborock email verification code",
-      "default": "",
-      "maxLength": 6,
-      "hidden": "data.loginMethod !== 'cloud'"
-    },
-    "_testLogin": {
-      "type": "sendTo",
-      "command": "testRoborockLogin",
-      "label": "Test Roborock login",
-      "icon": "auth",
-      "showProcess": true,
-      "timeout": 60000,
-      "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\",\"verificationCode\":\"${data._verificationCode}\"}",
-      "hidden": "data.loginMethod !== 'cloud'"
-    },
-    "sourceInstance": {
-      "type": "text",
-      "label": "Roborock adapter instance",
-      "default": "roborock.0",
-      "hidden": "data.loginMethod !== 'adapter'"
-    },
-    "deviceId": {
-      "type": "text",
-      "label": "Roborock device ID (DUID)",
-      "default": "",
-      "hidden": "data.loginMethod !== 'adapter'"
-    },
-    "selectedDeviceId": {
-      "type": "selectSendTo",
-      "command": "getRoborockDevices",
-      "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\",\"verificationCode\":\"${data._verificationCode}\"}",
-      "alsoDependsOn": ["username", "password", "region", "_verificationCode"],
-      "manual": true,
-      "noTranslation": true,
-      "label": "Roborock device",
-      "default": "",
-      "hidden": "data.loginMethod !== 'cloud'"
-    },
-    "deviceName": {
-      "type": "text",
-      "label": "Name shown in Apple Home (optional)",
-      "default": ""
-    },
-    "matterPort": {
-      "type": "number",
-      "label": "Matter port",
-      "default": 5540,
-      "min": 5540,
-      "max": 65535
-    },
-    "passcode": {
-      "type": "number",
-      "label": "Matter setup passcode (0 = generate on startup)",
-      "default": 0,
-      "min": 0,
-      "max": 99999998
-    },
-    "discriminator": {
-      "type": "number",
-      "label": "Matter discriminator (-1 = generate on startup)",
-      "default": -1,
-      "min": -1,
-      "max": 4095
+    "matter": {
+      "type": "panel",
+      "label": "Matter",
+      "items": {
+        "_qrInfo": {
+          "type": "text",
+          "text": "Scan this QR code in Apple Home to pair the vacuum. The status shows currently active Matter controller connections."
+        },
+        "_pairingQrCode": {
+          "type": "qrCodeSendTo",
+          "command": "getMatterPairingCode",
+          "label": "Matter pairing QR code"
+        },
+        "_connectionStatus": {
+          "type": "textSendTo",
+          "command": "getMatterConnectionStatus",
+          "label": "Matter connection status"
+        },
+        "matterPort": {
+          "type": "number",
+          "label": "Matter port",
+          "default": 5540,
+          "min": 5540,
+          "max": 65535
+        },
+        "passcode": {
+          "type": "number",
+          "label": "Matter setup passcode (0 = generate on startup)",
+          "default": 0,
+          "min": 0,
+          "max": 99999998
+        },
+        "discriminator": {
+          "type": "number",
+          "label": "Matter discriminator (-1 = generate on startup)",
+          "default": -1,
+          "min": -1,
+          "max": 4095
+        }
+      }
     }
   }
 }

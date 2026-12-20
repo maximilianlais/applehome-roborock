@@ -22,7 +22,19 @@ class AppleHomeRoborock extends utils.Adapter {
     }
 
     async onMessage(obj) {
-        if (!obj?.callback || !["getRoborockDevices", "testRoborockLogin"].includes(obj.command)) {
+        if (!obj?.callback) {
+            return;
+        }
+
+        if (obj.command === "getMatterPairingCode") {
+            this.sendTo(obj.from, obj.command, this.bridge.getMatterPairingCode(), obj.callback);
+            return;
+        }
+        if (obj.command === "getMatterConnectionStatus") {
+            this.sendTo(obj.from, obj.command, this.bridge.getMatterConnectionStatus(), obj.callback);
+            return;
+        }
+        if (!["getRoborockDevices", "testRoborockLogin"].includes(obj.command)) {
             return;
         }
 

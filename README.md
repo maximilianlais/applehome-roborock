@@ -27,7 +27,7 @@ Für die direkte Roborock-Anmeldung `Roborock authentication` auf `Direct Roboro
 
 1. Bei direkter Anmeldung die Roborock-Zugangsdaten und Region eintragen, den Login testen und gegebenenfalls den per E-Mail erhaltenen Bestätigungscode eingeben. Anschließend den Roboter aus der Geräteliste auswählen. Im Adapter-Modus stattdessen die Roborock-Instanz (zum Beispiel `roborock.0`) und die DUID aus `Devices.<DUID>` eintragen.
 2. Den Matter-Port `5540` beibehalten, sofern er auf diesem Host nicht bereits verwendet wird. Bei Bedarf einen festen Setup-Passcode und Discriminator setzen, um die Einrichtung nach einem Neustart zu wiederholen.
-3. Den Adapter starten und das Matter-Gerät mit dem von matter.js ausgegebenen Setup-Code zu Apple Home hinzufügen.
+3. Den Adapter starten, im Tab `Matter` den QR-Code mit Apple Home scannen und den Verbindungsstatus der Matter-Controller prüfen.
 
 Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und Reinigungsstatus, Start/Stopp, Pause/Fortsetzen, Rückkehr zur Ladestation, Reinigungsmodi und Akkustatus bereit. Wenn der Roborock-Adapter Raumzustände angelegt hat, können auch Karten und Räume ausgewählt werden. Die Raumliste basiert auf den booleschen Zuständen `Devices.<DUID>.floors.<mapId>.<segmentId>`.
 
@@ -67,7 +67,7 @@ For direct Roborock authentication, set `Roborock authentication` to `Direct Rob
 
 1. For direct login, enter the Roborock credentials and region, test the login and enter the emailed verification code if requested. Then select the vacuum from the device list. In adapter mode, enter the Roborock instance (for example `roborock.0`) and the DUID from `Devices.<DUID>`.
 2. Keep the Matter port at `5540` unless it is already used on this host. Set a fixed setup passcode and discriminator if needed to commission the device again after a restart.
-3. Start the adapter and add the Matter accessory in Apple Home using the setup code announced by matter.js.
+3. Start the adapter, scan the QR code in the `Matter` tab with Apple Home, and check the active Matter controller connection status there.
 
 The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes and battery status. When the Roborock adapter has created room states, maps and rooms can also be selected. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
 
