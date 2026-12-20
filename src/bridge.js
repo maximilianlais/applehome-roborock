@@ -11,7 +11,6 @@ import {
     getOperationalState,
     getRunMode,
     groupSelectedAreas,
-    MatterOperationalState,
     MatterRunMode,
     VACUUM_MODES,
 } from "./roborock.js";
@@ -54,7 +53,8 @@ function matterSetupValues(config) {
 
 function operationalError(status) {
     const errorCode = Number(status?.error_code);
-    return Number.isFinite(errorCode) && errorCode !== 0
+    const state = Number(status?.state);
+    return (Number.isFinite(errorCode) && errorCode !== 0) || state === 9 || state === 12
         ? OperationalState.ErrorState.UnableToCompleteOperation
         : OperationalState.ErrorState.NoError;
 }
@@ -292,13 +292,6 @@ export class RoborockMatterBridge {
                 landmarkInfo: null,
             },
         }));
-        const progress = supportedAreas.map(area => ({
-            areaId: area.areaId,
-            status: ServiceArea.OperationalStatus.Pending,
-            totalOperationalTime: null,
-            estimatedTime: null,
-        }));
-
         this.endpoint = await this.node.add(endpointType, {
             id: "roborock-vacuum",
             rvcOperationalState: {
@@ -332,7 +325,7 @@ export class RoborockMatterBridge {
                           supportedMaps: this.maps,
                           selectedAreas: [],
                           currentArea: null,
-                          progress,
+                          progress: [],
                       },
                   }
                 : {}),
@@ -378,15 +371,6 @@ export class RoborockMatterBridge {
             currentMode: getCleanModeIndex(status),
         });
         await this.endpoint.setStateOf(PowerSourceServer, getBatteryAttributes(status));
-        if (this.areas.length && operationalState !== MatterOperationalState.RUNNING && operationalState !== MatterOperationalState.PAUSED) {
-            const progress = this.areas.map(area => ({
-                areaId: area.areaId,
-                status: ServiceArea.OperationalStatus.Pending,
-                totalOperationalTime: null,
-                estimatedTime: null,
-            }));
-            await this.endpoint.setStateOf(RoborockServiceAreaServer, { currentArea: null, progress });
-        }
     }
 
     async handleRunMode(mode) {

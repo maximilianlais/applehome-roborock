@@ -44,8 +44,25 @@ test("maps cleaning, pause, return-to-dock and unknown errors", () => {
 test("distinguishes charging from fully docked state", () => {
     assert.equal(getOperationalState({ state: 8 }), MatterOperationalState.CHARGING);
     assert.equal(getOperationalState({ state: 100 }), MatterOperationalState.DOCKED);
-    assert.equal(getBatteryAttributes({ state: 8, battery: 100 }).batChargeState, 1);
+    assert.equal(getBatteryAttributes({ state: 8, battery: 100 }).batChargeState, 2);
+    assert.equal(getOperationalState({ state: 8, battery: 100 }), MatterOperationalState.DOCKED);
+    assert.equal(getOperationalState({ state: 8, battery: 100, charge_status: null }), MatterOperationalState.DOCKED);
+    assert.equal(getBatteryAttributes({ state: 8, battery: null }).batPercentRemaining, null);
     assert.equal(getBatteryAttributes({ state: 100, battery: 100 }).batChargeState, 2);
+});
+
+test("does not report charging during mapping even when a charge flag is stale", () => {
+    for (const battery of [90, 100]) {
+        const status = { state: 29, battery, charge_status: 1 };
+        assert.equal(getBatteryAttributes(status).batChargeState, 3);
+        assert.equal(getOperationalState(status), MatterOperationalState.UPDATING_MAPS);
+    }
+});
+
+test("reports the robot's error state even without a separate error code", () => {
+    for (const state of [9, 12]) {
+        assert.equal(getOperationalState({ state, error_code: 0 }), MatterOperationalState.ERROR);
+    }
 });
 
 test("respects an explicit not-charging status while docked", () => {

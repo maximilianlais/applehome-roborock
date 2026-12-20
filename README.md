@@ -31,6 +31,8 @@ Für die direkte Roborock-Anmeldung `Roborock authentication` auf `Direct Roboro
 
 Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und Reinigungsstatus, Start/Stopp, Pause/Fortsetzen, Rückkehr zur Ladestation, Reinigungsmodi und Akkustatus bereit. Wenn der Roborock-Adapter Raumzustände angelegt hat, können auch Karten und Räume ausgewählt werden. Die Raumliste basiert auf den booleschen Zuständen `Devices.<DUID>.floors.<mapId>.<segmentId>`.
 
+Der aktuell gereinigte Raum und sein Fortschritt werden noch nicht live ermittelt. Ausgewählte Räume bleiben daher bis zu einer zuverlässigen Positionsmeldung als ausstehend markiert.
+
 Pro Reinigung können nur Räume einer Karte ausgewählt werden. Falls erforderlich, fordert die Bridge den Roborock-Adapter auf, diese Karte zu laden, und wartet auf die Bestätigung über `deviceStatus.map_status`. Erst danach werden die Räume ausgewählt und die Segmentreinigung gestartet. Ohne Bestätigung wird kein Reinigungsbefehl gesendet.
 
 Status- und Fehlercodes werden in Matter-Zustände übersetzt; unbekannte Roborock-Zustände werden als gestoppt gemeldet. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung.
@@ -70,6 +72,8 @@ For direct Roborock authentication, set `Roborock authentication` to `Direct Rob
 3. Start the adapter and scan the QR code in the `Matter` tab with Apple Home or enter the manual setup code. The tab also shows the active Matter controller connection status.
 
 The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes and battery status. When the Roborock adapter has created room states, maps and rooms can also be selected. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
+
+The currently cleaned room and its progress are not yet tracked live. Selected rooms therefore remain pending until reliable position reporting is available.
 
 Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map and waits for `deviceStatus.map_status` to confirm it before selecting the requested rooms and starting segment cleaning. If the switch is not confirmed, no cleaning command is sent.
 

@@ -39,6 +39,9 @@ export function getOperationalState(status = {}) {
     }
 
     const state = Number(status.state);
+    if (state === 9 || state === 12) {
+        return STATE.ERROR;
+    }
     if (CLEANING_STATES.has(state)) {
         return STATE.RUNNING;
     }
@@ -80,18 +83,18 @@ export function getCleanModeIndex(status = {}) {
 }
 
 export function getBatteryAttributes(status = {}) {
-    const battery = Number(status.battery);
+    const battery = status.battery == null || status.battery === "" ? NaN : Number(status.battery);
     const hasBattery = Number.isFinite(battery);
     const percent = hasBattery ? Math.min(100, Math.max(0, battery)) : null;
     const robotState = Number(status.state);
-    const chargeStatus = Number(status.charge_status);
+    const chargeStatus = status.charge_status == null || status.charge_status === "" ? NaN : Number(status.charge_status);
     const isAwayFromDock = CLEANING_STATES.has(robotState) || RETURNING_STATES.has(robotState) ||
-        robotState === 10 || robotState === 2 || robotState === 3;
+        robotState === 10 || robotState === 2 || robotState === 3 || robotState === 29;
     let chargeState = 0;
     if (hasBattery && !isAwayFromDock) {
         if (
             (robotState === 100 && (!Number.isFinite(chargeStatus) || chargeStatus !== 0)) ||
-            (percent === 100 && Number.isFinite(chargeStatus) && chargeStatus !== 0)
+            (percent === 100 && chargeStatus !== 0)
         ) {
             chargeState = 2;
         } else if (Number.isFinite(chargeStatus)) {

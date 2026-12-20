@@ -44,6 +44,39 @@ export function getRoborockDeviceOptions(devices) {
         });
 }
 
+const STATUS_DPS_FIELDS = Object.freeze({
+    120: "error_code",
+    121: "state",
+    122: "battery",
+    123: "fan_power",
+    124: "water_box_mode",
+    133: "charge_status",
+});
+
+export function getStatusFromPayload(payload) {
+    const dps = payload?.dps;
+    if (!dps || typeof dps !== "object") {
+        return null;
+    }
+    const status = {};
+    const rawResult = dps[102];
+    if (rawResult) {
+        const reply = typeof rawResult === "string" ? JSON.parse(rawResult) : rawResult;
+        const result = Array.isArray(reply?.result) ? reply.result[0] : reply?.result;
+        if (result && typeof result === "object" && !Array.isArray(result) &&
+            Object.values(STATUS_DPS_FIELDS).some(key => Object.hasOwn(result, key))) {
+            Object.assign(status, result);
+        }
+    }
+    for (const [id, key] of Object.entries(STATUS_DPS_FIELDS)) {
+        const value = dps[id];
+        if (typeof value === "number" && Number.isFinite(value)) {
+            status[key] = value;
+        }
+    }
+    return Object.keys(status).length ? status : null;
+}
+
 function md5hex(value) {
     return crypto.createHash("md5").update(value).digest("hex");
 }
@@ -98,6 +131,7 @@ export class RoborockCloudClient {
         this.connected = false;
         this.messageId = 300;
         this.devices = [];
+        this.statusQueue = Promise.resolve();
         this.loginApi = null;
         this.pollTimer = null;
         this.stopRequested = false;
@@ -383,23 +417,37 @@ export class RoborockCloudClient {
                 if (!device.localKey) {
                     continue;
                 }
+                let payload;
                 try {
-                    const payload = JSON.parse(decryptV1(encrypted, device.localKey, timestamp).toString("utf8"));
-                    const result = payload.dps?.[102];
-                    if (result) {
-                        const parsed = typeof result === "string" ? JSON.parse(result) : result;
-                        if (Array.isArray(parsed?.result)) {
-                            onStatus(device.duid, parsed.result[0] || {});
-                        } else if (parsed?.result) {
-                            onStatus(device.duid, parsed.result);
-                        }
-                        return;
-                    }
+                    payload = JSON.parse(decryptV1(encrypted, device.localKey, timestamp).toString("utf8"));
                 } catch {
                     // Try the next device local key.
+                    continue;
                 }
+                let status;
+                try {
+                    status = getStatusFromPayload(payload);
+                } catch {
+                    this.logStatusError(new Error("Invalid Roborock status reply."));
+                    break;
+                }
+                if (status) {
+                    this.statusQueue = this.statusQueue
+                        .then(() => onStatus(device.duid, status))
+                        .catch(error => this.logStatusError(error));
+                }
+                break;
             }
             offset += frameLength;
+        }
+    }
+
+    logStatusError(error) {
+        const message = `Could not update Roborock status: ${error}`;
+        if (this.adapter) {
+            this.adapter.log.warn(message);
+        } else {
+            console.warn(message);
         }
     }
 

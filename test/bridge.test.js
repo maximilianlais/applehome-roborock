@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { RoborockMatterBridge } from "../src/bridge.js";
+import { OperationalState } from "@matter/main/clusters";
 
 test("provides the Matter QR code and reports active controller sessions", () => {
     const bridge = new RoborockMatterBridge({
@@ -65,4 +66,26 @@ test("reports when no Matter controller is currently connected", () => {
     bridge.node = { state: { sessions: { sessions: {} } } };
 
     assert.equal(bridge.getMatterConnectionStatus(), "No Matter controller connected.");
+});
+
+test("publishes an operational error for error states without an error code", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    const writes = [];
+    bridge.endpoint = { setStateOf: async (behavior, state) => writes.push({ behavior, state }) };
+
+    await bridge.updateMatterState({ state: 9, error_code: 0 });
+
+    assert.equal(writes[0].state.operationalState, 3);
+    assert.equal(writes[0].state.operationalError.errorStateId, OperationalState.ErrorState.UnableToCompleteOperation);
+});
+
+test("status updates do not reset room progress without evidence", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    bridge.areas = [{ areaId: 16 }];
+    const writes = [];
+    bridge.endpoint = { setStateOf: async (behavior, state) => writes.push(state) };
+
+    await bridge.updateMatterState({ state: 6, battery: 70 });
+
+    assert.equal(writes.some(state => "progress" in state || "currentArea" in state), false);
 });
