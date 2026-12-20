@@ -101,6 +101,7 @@ export class RoborockCloudClient {
 
         const loginApi = axios.create({
             baseURL: regionConfig.apiBaseUrl,
+            timeout: 10_000,
             headers: {
                 header_clientid: crypto.createHash("md5").update(username).update("applehome-roborock").digest("base64"),
                 header_appversion: "4.57.02",
@@ -136,6 +137,7 @@ export class RoborockCloudClient {
 
         this.loginApi = loginApi;
         this.userData = loginResponse.data.data;
+        this.loginApi.defaults.headers.common.Authorization = this.userData.token;
         await this.initializeRealApi(loginApi);
         await this.loadHomeData();
         this.devices = [...(this.homeData?.devices || []), ...(this.homeData?.receivedDevices || [])];
@@ -146,6 +148,7 @@ export class RoborockCloudClient {
         const rriot = this.userData.rriot;
         this.realApi = axios.create({
             baseURL: rriot.r.a,
+            timeout: 10_000,
             headers: {
                 "x-iotsdk-version": "1.0.1",
                 "x-app-name": "com.roborock.smart",

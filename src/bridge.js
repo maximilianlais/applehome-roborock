@@ -241,7 +241,7 @@ export class RoborockMatterBridge {
                 hardwareVersion: 1,
                 hardwareVersionString: "1",
                 softwareVersion: 1,
-                softwareVersionString: "0.3.0",
+                softwareVersionString: "0.3.1",
                 reachable: true,
             },
         });
