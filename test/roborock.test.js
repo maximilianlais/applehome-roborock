@@ -1,0 +1,84 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+    buildAreas,
+    getBatteryAttributes,
+    getCleanModeIndex,
+    getModeCommand,
+    getOperationalState,
+    getRunMode,
+    groupSelectedAreas,
+    MatterOperationalState,
+    MatterRunMode,
+} from "../src/roborock.js";
+
+test("maps the S7 MaxV Ultra status, battery and run state to Matter", () => {
+    const status = { state: 100, error_code: 0, battery: 100, fan_power: 104, water_box_mode: 200 };
+    assert.equal(getOperationalState(status), MatterOperationalState.DOCKED);
+    assert.equal(getRunMode(status), MatterRunMode.IDLE);
+    assert.equal(getCleanModeIndex(status), 6);
+    assert.deepEqual(getBatteryAttributes(status), {
+        batPercentRemaining: 200,
+        batChargeState: 2,
+        batPresent: true,
+        batFunctionalWhileCharging: true,
+        batReplaceability: 0,
+        batReplacementNeeded: false,
+        batTimeToFullCharge: 0,
+    });
+});
+
+test("maps cleaning, pause, return-to-dock and unknown errors", () => {
+    assert.equal(getOperationalState({ state: 5, error_code: 0 }), MatterOperationalState.RUNNING);
+    assert.equal(getRunMode({ state: 5 }), MatterRunMode.CLEANING);
+    assert.equal(getOperationalState({ state: 10, error_code: 0 }), MatterOperationalState.PAUSED);
+    assert.equal(getRunMode({ state: 10 }), MatterRunMode.CLEANING);
+    assert.equal(getOperationalState({ state: 6, error_code: 0 }), MatterOperationalState.SEEKING_CHARGER);
+    assert.equal(getOperationalState({ state: 22, error_code: 0 }), MatterOperationalState.EMPTYING_DUST_BIN);
+    assert.equal(getOperationalState({ state: 23, error_code: 0 }), MatterOperationalState.CLEANING_MOP);
+    assert.equal(getOperationalState({ state: 29, error_code: 0 }), MatterOperationalState.UPDATING_MAPS);
+    assert.equal(getOperationalState({ state: 5, error_code: "0" }), MatterOperationalState.RUNNING);
+    assert.equal(getOperationalState({ state: 5, error_code: 7 }), MatterOperationalState.ERROR);
+});
+
+test("distinguishes charging from fully docked state", () => {
+    assert.equal(getOperationalState({ state: 8 }), MatterOperationalState.CHARGING);
+    assert.equal(getOperationalState({ state: 100 }), MatterOperationalState.DOCKED);
+    assert.equal(getBatteryAttributes({ state: 8, battery: 100 }).batChargeState, 1);
+    assert.equal(getBatteryAttributes({ state: 100, battery: 100 }).batChargeState, 2);
+});
+
+test("exposes Roborock cleaning-mode payloads", () => {
+    assert.equal(getModeCommand(3), '{"fan_power":101,"water_box_mode":200,"mop_mode":300}');
+    assert.equal(getModeCommand(6), '{"fan_power":104,"water_box_mode":200,"mop_mode":300}');
+    assert.equal(getModeCommand(7), null);
+    assert.equal(getModeCommand(99), null);
+});
+
+test("builds Matter room and map IDs from Roborock floor states", () => {
+    const { maps, areas } = buildAreas(
+        {
+            "roborock.0.Devices.duid.floors.0.16": { type: "state", common: { type: "boolean", name: "Flur" } },
+            "roborock.0.Devices.duid.floors.1.18": { type: "state", common: { type: "boolean", name: "Wohnzimmer" } },
+            "roborock.0.Devices.duid.floors.1.name": { type: "state", common: { type: "string", name: "Map name" } },
+        },
+        {
+            "roborock.0.Devices.duid.floors.0": { common: { name: "Erdgeschoss" } },
+            "roborock.0.Devices.duid.floors.1": { common: { name: "Obergeschoss" } },
+        },
+    );
+    assert.deepEqual(maps, [
+        { mapId: 0, name: "Erdgeschoss" },
+        { mapId: 1, name: "Obergeschoss" },
+    ]);
+    assert.equal(areas[0].areaId, 16);
+    assert.equal(areas[1].areaId, 1_000_018);
+    assert.deepEqual(groupSelectedAreas([16, 1_000_018], areas), {
+        error: "Select rooms from one map at a time.",
+    });
+    assert.deepEqual(groupSelectedAreas([1_000_018], areas), {
+        mapId: 1,
+        areaIds: [1_000_018],
+        segmentIds: [18],
+    });
+});

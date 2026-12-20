@@ -1,0 +1,46 @@
+{
+  "type": "panel",
+  "i18n": true,
+  "items": {
+    "_intro": {
+      "type": "text",
+      "text": "Connect this bridge to an existing ioBroker.roborock vacuum. Pair the Matter device separately in Apple Home."
+    },
+    "sourceInstance": {
+      "type": "text",
+      "label": "Roborock adapter instance",
+      "default": "roborock.0"
+    },
+    "deviceId": {
+      "type": "text",
+      "label": "Roborock device ID (DUID)",
+      "default": ""
+    },
+    "deviceName": {
+      "type": "text",
+      "label": "Name shown in Apple Home (optional)",
+      "default": ""
+    },
+    "matterPort": {
+      "type": "number",
+      "label": "Matter port",
+      "default": 5540,
+      "min": 5540,
+      "max": 65535
+    },
+    "passcode": {
+      "type": "number",
+      "label": "Matter setup passcode (0 = generate on startup)",
+      "default": 0,
+      "min": 0,
+      "max": 99999998
+    },
+    "discriminator": {
+      "type": "number",
+      "label": "Matter discriminator (-1 = generate on startup)",
+      "default": -1,
+      "min": -1,
+      "max": 4095
+    }
+  }
+}
