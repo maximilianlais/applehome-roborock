@@ -118,7 +118,7 @@ test("builds Matter room and map IDs from Roborock floor states", () => {
     });
 });
 
-test("publishes rooms sorted and labelled by their actual map without treating map IDs as floors", () => {
+test("publishes rooms in source order with their map labels", () => {
     const areas = [
         { areaId: 16, mapId: 0, name: "Wohnzimmer" },
         { areaId: 17, mapId: 0, name: "Bad" },
@@ -127,8 +127,8 @@ test("publishes rooms sorted and labelled by their actual map without treating m
     const maps = [{ mapId: 1, name: "Obergeschoss" }, { mapId: 0, name: "Erdgeschoss" }];
     const result = getMatterAreasAndMaps(areas, maps);
     assert.deepEqual(result.supportedAreas.map(area => [area.areaId, area.areaInfo.locationInfo.locationName]), [
-        [17, "Erdgeschoss - Bad"],
         [16, "Erdgeschoss - Wohnzimmer"],
+        [17, "Erdgeschoss - Bad"],
         [1_000_016, "Obergeschoss - Bad"],
     ]);
     assert.deepEqual(result.supportedMaps.map(map => map.name), ["Erdgeschoss", "Obergeschoss"]);
@@ -150,10 +150,22 @@ test("keeps Matter map and room names unique and within byte limits", () => {
     assert.throws(() => getMatterAreasAndMaps([{ areaId: 1, mapId: 9, name: "Bad" }], []), /unknown map/);
 });
 
-test("sorts rooms without adding a fake floor when there is only one map", () => {
+test("preserves room order without adding a fake floor when there is only one map", () => {
     const result = getMatterAreasAndMaps([
         { areaId: 2, mapId: 0, name: "Küche" },
         { areaId: 1, mapId: 0, name: "Bad" },
     ], [{ mapId: 0, name: "Map" }]);
-    assert.deepEqual(result.supportedAreas.map(area => area.areaInfo.locationInfo.locationName), ["Bad", "Küche"]);
+    assert.deepEqual(result.supportedAreas.map(area => area.areaInfo.locationInfo.locationName), ["Küche", "Bad"]);
+});
+
+test("keeps source order within each map and orders maps by their first room", () => {
+    const { areas, maps } = buildAreas({
+        "roborock.0.Devices.duid.floors.1.18": { type: "state", common: { type: "boolean", name: "Zimmer" } },
+        "roborock.0.Devices.duid.floors.0.20": { type: "state", common: { type: "boolean", name: "Wohnzimmer" } },
+        "roborock.0.Devices.duid.floors.0.16": { type: "state", common: { type: "boolean", name: "Bad" } },
+    });
+    assert.deepEqual(areas.map(area => area.segmentId), [20, 16, 18]);
+    const result = getMatterAreasAndMaps(areas, maps);
+    assert.deepEqual(result.supportedMaps.map(map => map.mapId), [0, 1]);
+    assert.deepEqual(getMatterAreasAndMaps([...areas].reverse(), maps).supportedMaps.map(map => map.mapId), [1, 0]);
 });

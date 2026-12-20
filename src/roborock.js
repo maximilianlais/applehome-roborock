@@ -166,7 +166,7 @@ export function buildAreas(floorObjects, mapObjects = {}) {
 
     return {
         maps: [...maps.values()].sort((a, b) => a.mapId - b.mapId),
-        areas: areas.sort((a, b) => a.mapId - b.mapId || a.areaId - b.areaId),
+        areas: areas.sort((a, b) => a.mapId - b.mapId),
     };
 }
 
@@ -192,27 +192,22 @@ function uniqueMatterName(base, used) {
 }
 
 export function getMatterAreasAndMaps(areas, maps) {
-    const collator = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
     const usedMapNames = new Set();
     const usedAreaNames = new Set();
-    const mapIds = new Set(areas.map(area => area.mapId));
-    const supportedMaps = maps.filter(map => mapIds.has(map.mapId))
-        .sort((a, b) => a.mapId - b.mapId)
-        .map(map => ({
-            mapId: map.mapId,
-            name: uniqueMatterName(String(map.name || `Map ${map.mapId}`).trim() || `Map ${map.mapId}`, usedMapNames),
-        }))
-        .sort((a, b) => collator.compare(a.name, b.name) || a.mapId - b.mapId);
-    const mapNames = new Map(supportedMaps.map(map => [map.mapId, map.name]));
-    for (const area of areas) {
-        if (!mapNames.has(area.mapId)) {
-            throw new Error(`Room ${area.areaId} references unknown map ${area.mapId}.`);
+    const mapsById = new Map(maps.map(map => [map.mapId, map]));
+    const supportedMaps = [];
+    for (const mapId of new Set(areas.map(area => area.mapId))) {
+        const map = mapsById.get(mapId);
+        if (!map) {
+            throw new Error(`Room references unknown map ${mapId}.`);
         }
+        supportedMaps.push({
+            mapId,
+            name: uniqueMatterName(String(map.name || `Map ${mapId}`).trim() || `Map ${mapId}`, usedMapNames),
+        });
     }
-    const supportedAreas = [...areas].sort((a, b) =>
-        collator.compare(mapNames.get(a.mapId) || "", mapNames.get(b.mapId) || "") ||
-        collator.compare(a.name, b.name) || a.areaId - b.areaId,
-    ).map(area => {
+    const mapNames = new Map(supportedMaps.map(map => [map.mapId, map.name]));
+    const supportedAreas = areas.map(area => {
         const roomName = String(area.name || "").trim() || `Room ${area.areaId}`;
         const mapName = mapNames.get(area.mapId);
         const name = supportedMaps.length > 1 ? `${matterName(mapName, 30)} - ${roomName}` : roomName;
