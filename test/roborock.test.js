@@ -48,6 +48,10 @@ test("distinguishes charging from fully docked state", () => {
     assert.equal(getBatteryAttributes({ state: 100, battery: 100 }).batChargeState, 2);
 });
 
+test("respects an explicit not-charging status while docked", () => {
+    assert.equal(getBatteryAttributes({ state: 100, battery: 100, charge_status: 0 }).batChargeState, 3);
+});
+
 test("exposes Roborock cleaning-mode payloads", () => {
     assert.equal(getModeCommand(3), '{"fan_power":101,"water_box_mode":200,"mop_mode":300}');
     assert.equal(getModeCommand(6), '{"fan_power":104,"water_box_mode":200,"mop_mode":300}');

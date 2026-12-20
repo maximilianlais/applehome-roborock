@@ -85,7 +85,10 @@ export function getBatteryAttributes(status = {}) {
         robotState === 10 || robotState === 2 || robotState === 3;
     let chargeState = 0;
     if (hasBattery && !isAwayFromDock) {
-        if (robotState === 100 || (percent === 100 && Number.isFinite(chargeStatus) && chargeStatus !== 0)) {
+        if (
+            (robotState === 100 && (!Number.isFinite(chargeStatus) || chargeStatus !== 0)) ||
+            (percent === 100 && Number.isFinite(chargeStatus) && chargeStatus !== 0)
+        ) {
             chargeState = 2;
         } else if (Number.isFinite(chargeStatus)) {
             chargeState = chargeStatus !== 0 ? 1 : 3;
