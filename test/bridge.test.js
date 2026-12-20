@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { matterSoftwareVersion, RoborockMatterBridge, RoborockServiceAreaServer } from "../src/bridge.js";
 import { OperationalState, ServiceArea } from "@matter/main/clusters";
-import { MatterRunMode } from "../src/roborock.js";
+import { Crypto, Entropy, Environment, MockCrypto, MockStorageService, Network, NetworkSimulator, ServerNode } from "@matter/main";
+import { OnOffLightDevice } from "@matter/main/devices";
+import { getMatterAreasAndMaps, MatterRunMode } from "../src/roborock.js";
 
 test("provides the Matter QR code and reports active controller sessions", () => {
     const bridge = new RoborockMatterBridge({
@@ -152,7 +154,7 @@ test("does not start whole-home cleaning when a selected room is unknown", async
     bridge.endpoint = { stateOf: () => ({ selectedAreas: [99] }) };
     let command;
     bridge.sendCommand = async value => { command = value; };
-    await bridge.handleRunMode(MatterRunMode.CLEANING);
+    await assert.rejects(bridge.handleRunMode(MatterRunMode.CLEANING), /no longer available/);
     assert.equal(command, undefined);
     assert.match(warnings[0], /no longer available/);
 });
@@ -161,7 +163,13 @@ function directMapBridge() {
     const calls = [];
     let activeMap = 0;
     let robotState = 8;
-    const bridge = new RoborockMatterBridge({ config: {}, log: { warn() {} } });
+    let restoreState = "";
+    const bridge = new RoborockMatterBridge({
+        config: {},
+        log: { warn() {} },
+        getStateAsync: async () => ({ val: restoreState }),
+        setStateAsync: async (_id, state) => { restoreState = state.val; },
+    });
     bridge.cloudDevice = { duid: "test" };
     bridge.cloudClient = {
         homeData: { rooms: [{ id: 101, name: "Küche" }, { id: 102, name: "Bad" }] },
@@ -177,7 +185,10 @@ function directMapBridge() {
             throw new Error(`Unexpected request: ${method}`);
         },
     };
-    return { bridge, calls, setState: value => { robotState = value; }, activeMap: () => activeMap };
+    return {
+        bridge, calls, setState: value => { robotState = value; }, activeMap: () => activeMap,
+        restoreState: () => restoreState,
+    };
 }
 
 test("loads confirmed rooms for each map and restores the original map", async () => {
@@ -213,4 +224,266 @@ test("restores the original map and leaves room selection empty if mapping fails
     await assert.rejects(bridge.loadDirectAreas(), /no reply/);
     assert.equal(activeMap(), 0);
     assert.deepEqual(bridge.areas, []);
+});
+
+test("refreshes other maps while preserving a failed map and restoring the original", async () => {
+    const { bridge, activeMap } = directMapBridge();
+    await bridge.loadDirectAreas();
+    bridge.cloudClient.homeData.rooms = [{ id: 101, name: "Esszimmer" }];
+    const request = bridge.cloudClient.request;
+    bridge.cloudClient.request = async (...args) => {
+        if (args[1] === "get_room_mapping" && activeMap() === 1) throw new Error("no reply");
+        return request(...args);
+    };
+
+    const result = await bridge.fetchDirectAreas({ allowPartial: true });
+
+    assert.deepEqual(result.areas.map(area => area.name), ["Esszimmer", "Bad"]);
+    assert.equal(activeMap(), 0);
+});
+
+test("keeps a known room name when cloud home data omits it", async () => {
+    const { bridge } = directMapBridge();
+    await bridge.loadDirectAreas();
+    bridge.cloudClient.homeData.rooms = [];
+    const result = await bridge.fetchDirectAreas({ allowPartial: true });
+    assert.deepEqual(result.areas.map(area => area.name), ["Küche", "Bad"]);
+});
+
+test("rejects cleaning during a refresh and retries missing maps when idle", async () => {
+    const { bridge, setState } = directMapBridge();
+    bridge.endpoint = {};
+    let release;
+    bridge.cloudClient.loadHomeData = () => new Promise(resolve => { release = resolve; });
+    let published;
+    bridge.publishAreas = async result => { published = result; };
+
+    setState(5);
+    await bridge.refreshAreas();
+    assert.equal(published, undefined);
+    setState(8);
+    const refresh = bridge.refreshAreas();
+    await new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(bridge.handleRunMode(MatterRunMode.CLEANING), /map update/);
+    await assert.rejects(bridge.resumeCleaning(), /map update/);
+    assert.equal(bridge.refreshAreas(), refresh);
+    release();
+    await refresh;
+    assert.equal(published.areas.length, 2);
+});
+
+test("refreshes adapter room objects only while idle and retains rooms on empty results", async () => {
+    let objects = {
+        "roborock.0.Devices.test.floors.0.16": { type: "state", common: { type: "boolean", name: "Kitchen" } },
+    };
+    const warnings = [];
+    const bridge = new RoborockMatterBridge({
+        log: { warn: message => warnings.push(message) },
+        getForeignObjectsAsync: async (_pattern, type) => type === "state" ? objects : {},
+    });
+    bridge.deviceRoot = "roborock.0.Devices.test";
+    bridge.endpoint = {};
+    bridge.status.state = 5;
+    let latest;
+    bridge.publishAreas = async result => { latest = result; bridge.areas = result.areas; };
+    await bridge.refreshAreas();
+    assert.equal(latest, undefined);
+    bridge.status.state = 8;
+    await bridge.refreshAreas();
+    assert.equal(latest.areas[0].name, "Kitchen");
+    objects = {};
+    await bridge.refreshAreas();
+    assert.equal(bridge.areas[0].name, "Kitchen");
+    assert.match(warnings[0], /returned no rooms/);
+});
+
+test("blocks cleaning until a failed original-map restoration succeeds", async () => {
+    const { bridge, activeMap, restoreState } = directMapBridge();
+    bridge.endpoint = { stateOf: () => ({ selectedAreas: [] }) };
+    const request = bridge.cloudClient.request;
+    bridge.cloudClient.request = async (...args) => {
+        if (args[1] === "load_multi_map" && args[2][0] === 0) throw new Error("cannot restore");
+        return request(...args);
+    };
+    await assert.rejects(bridge.fetchDirectAreas(), /Could not restore/);
+    assert.equal(activeMap(), 1);
+    assert.equal(bridge.restoreMapId, 0);
+    assert.equal(JSON.parse(restoreState()).devices.test.mapId, 0);
+    bridge.restoreMapId = null;
+    await bridge.loadPendingMapRestores();
+    assert.equal(bridge.restoreMapId, 0);
+    await assert.rejects(bridge.handleRunMode(MatterRunMode.CLEANING), /until map 0 is restored/);
+    await assert.rejects(bridge.fetchDirectAreas(), /Waiting for the previous map switch/);
+    bridge.cloudClient.request = request;
+    bridge.restoreNotBefore = 0;
+    await bridge.fetchDirectAreas();
+    assert.equal(activeMap(), 0);
+    assert.equal(bridge.restoreMapId, null);
+    assert.deepEqual(JSON.parse(restoreState()).devices, {});
+});
+
+test("does not switch maps if the pending restoration cannot be stored", async () => {
+    const { bridge, activeMap } = directMapBridge();
+    bridge.adapter.setStateAsync = async () => { throw new Error("storage unavailable"); };
+    await assert.rejects(bridge.fetchDirectAreas(), /storage unavailable/);
+    assert.equal(activeMap(), 0);
+});
+
+test("does not switch away from an active map absent from the returned map list", async () => {
+    const { bridge, calls, activeMap } = directMapBridge();
+    const request = bridge.cloudClient.request;
+    bridge.cloudClient.request = async (...args) => args[1] === "get_multi_maps_list"
+        ? [{ map_info: [{ mapFlag: 1, name: "Other" }] }]
+        : request(...args);
+    await assert.rejects(bridge.fetchDirectAreas(), /active map 0 is missing/);
+    assert.equal(activeMap(), 0);
+    assert.ok(!calls.some(([method]) => method === "load_multi_map"));
+});
+
+test("keeps the restoration lock after an unconfirmed map switch", async () => {
+    const { bridge, activeMap, restoreState } = directMapBridge();
+    const request = bridge.cloudClient.request;
+    bridge.cloudClient.request = async (...args) => {
+        if (args[1] === "load_multi_map" && args[2][0] === 1) throw new Error("request timed out");
+        return request(...args);
+    };
+    await assert.rejects(bridge.fetchDirectAreas({ allowPartial: true }), /timed out/);
+    assert.equal(activeMap(), 0);
+    assert.equal(bridge.restoreMapId, 0);
+    assert.equal(JSON.parse(restoreState()).devices.test.mapId, 0);
+    await assert.rejects(bridge.fetchDirectAreas(), /Waiting for the previous map switch/);
+});
+
+test("keeps pending restorations isolated by device and rejects corrupt data", async () => {
+    const { bridge, restoreState } = directMapBridge();
+    bridge.adapter.getStateAsync = async () => ({ val: JSON.stringify({ version: 1, devices: { another: { mapId: 2, notBefore: 0 } } }) });
+    await bridge.loadPendingMapRestores();
+    assert.equal(bridge.restoreMapId, null);
+    await bridge.setPendingMapRestore(0);
+    assert.equal(JSON.parse(restoreState()).devices.another.mapId, 2);
+    assert.equal(JSON.parse(restoreState()).devices.test.mapId, 0);
+    bridge.adapter.getStateAsync = async () => ({ val: '{"version":1,"devices":{"test":-1}}' });
+    await assert.rejects(bridge.loadPendingMapRestores(), /invalid/);
+});
+
+test("restores the original map before shutdown completes", async () => {
+    const { bridge, activeMap } = directMapBridge();
+    bridge.endpoint = {};
+    bridge.cloudClient.loadHomeData = async () => {};
+    bridge.cloudClient.stop = async () => {};
+    const request = bridge.cloudClient.request;
+    let release;
+    let started;
+    const requestStarted = new Promise(resolve => { started = resolve; });
+    bridge.cloudClient.request = async (...args) => {
+        if (args[1] === "get_room_mapping" && activeMap() === 1) {
+            started();
+            await new Promise(resolve => { release = resolve; });
+        }
+        return request(...args);
+    };
+    const refresh = bridge.refreshAreas();
+    await requestStarted;
+    const stop = bridge.stop();
+    release();
+    await stop;
+    await refresh;
+    assert.equal(activeMap(), 0);
+    assert.equal(bridge.mapRefreshPromise, null);
+});
+
+test("updates a real Matter ServiceArea and protects a removed selected room", async () => {
+    const environment = new Environment("room-refresh-test");
+    const crypto = MockCrypto(3);
+    environment.set(Crypto, crypto);
+    environment.set(Entropy, crypto);
+    environment.set(Network, new NetworkSimulator().addHost(128));
+    new MockStorageService(environment);
+    const node = await ServerNode.create({ id: "room-refresh-test", environment });
+    try {
+        const endpoint = await node.add(OnOffLightDevice.with(RoborockServiceAreaServer), {
+            id: "robot",
+            serviceArea: { supportedAreas: [], supportedMaps: [], selectedAreas: [], currentArea: null, progress: [] },
+        });
+        const bridge = new RoborockMatterBridge({ log: { warn() {} } });
+        bridge.endpoint = endpoint;
+        const maps = [{ mapId: 0, name: "Floor" }];
+        const oldRoom = { areaId: 16, mapId: 0, segmentId: 16, roomId: "101", name: "Kitchen" };
+        const newRoom = { areaId: 17, mapId: 0, segmentId: 17, roomId: "102", name: "Bath" };
+        await bridge.publishAreas({ maps, areas: [oldRoom] });
+        assert.deepEqual(
+            JSON.parse(JSON.stringify(endpoint.stateOf(RoborockServiceAreaServer).supportedAreas)),
+            getMatterAreasAndMaps([oldRoom], maps).supportedAreas,
+        );
+        await endpoint.act(agent => agent.get(RoborockServiceAreaServer).selectAreas({ newAreas: [16] }));
+
+        const secondMap = { mapId: 1, name: "Upstairs" };
+        const upstairs = { areaId: 1_000_017, mapId: 1, segmentId: 17, roomId: "103", name: "Study" };
+        await bridge.publishAreas({ maps: [maps[0], secondMap], areas: [oldRoom, upstairs] });
+        assert.deepEqual([...endpoint.stateOf(RoborockServiceAreaServer).supportedMaps].map(map => map.name), ["Floor", "Upstairs"]);
+
+        await bridge.publishAreas({ maps, areas: [newRoom] });
+        assert.deepEqual([...endpoint.stateOf(RoborockServiceAreaServer).selectedAreas], [16]);
+        assert.deepEqual(endpoint.stateOf(RoborockServiceAreaServer).supportedAreas.map(area => area.areaId), [17, 16]);
+        await assert.rejects(bridge.handleRunMode(MatterRunMode.CLEANING), /no longer available/);
+
+        await endpoint.act(agent => agent.get(RoborockServiceAreaServer).selectAreas({ newAreas: [] }));
+        assert.equal(endpoint.stateOf(RoborockServiceAreaServer).progress.length, 0);
+        await bridge.publishAreas({ maps, areas: [newRoom] });
+        assert.deepEqual(endpoint.stateOf(RoborockServiceAreaServer).supportedAreas.map(area => area.areaId), [17]);
+    } finally {
+        await node.close();
+    }
+});
+
+test("starts the vacuum endpoint without rooms and publishes rooms later", async () => {
+    const environment = new Environment("empty-vacuum-test");
+    const crypto = MockCrypto(4);
+    environment.set(Crypto, crypto);
+    environment.set(Entropy, crypto);
+    environment.set(Network, new NetworkSimulator().addHost(129));
+    new MockStorageService(environment);
+    const createNode = ServerNode.create;
+    ServerNode.create = function (options) {
+        return createNode.call(this, { ...options, environment });
+    };
+    const bridge = new RoborockMatterBridge({ config: { passcode: 20202021, discriminator: 3840 } });
+    try {
+        await bridge.createMatterNode("test");
+        await bridge.node.start();
+        const state = bridge.endpoint.stateOf(RoborockServiceAreaServer);
+        assert.equal(state.supportedAreas.length, 0);
+        await bridge.publishAreas({
+            maps: [{ mapId: 0, name: "Floor" }],
+            areas: [{ areaId: 16, mapId: 0, segmentId: 16, name: "Kitchen" }],
+        });
+        assert.equal(state.supportedAreas[0].areaInfo.locationInfo.locationName, "Kitchen");
+    } finally {
+        ServerNode.create = createNode;
+        await bridge.node?.close();
+    }
+});
+
+test("blocks a selected segment whose underlying cloud room identity changed", async () => {
+    const previous = { areaId: 16, mapId: 0, segmentId: 16, roomId: "101", name: "Kitchen" };
+    const replacement = { ...previous, roomId: "102", name: "Bedroom" };
+    const maps = [{ mapId: 0, name: "Floor" }];
+    const state = {
+        selectedAreas: [16], progress: [], currentArea: null,
+        ...getMatterAreasAndMaps([previous], maps),
+    };
+    const bridge = new RoborockMatterBridge({ log: { warn() {} } });
+    bridge.publishedAreas = [previous];
+    bridge.publishedMaps = maps;
+    bridge.endpoint = {
+        act: async action => action({
+            get: () => ({ state }),
+            context: { transaction: { begin: async () => {}, addResources: async () => {} } },
+        }),
+        stateOf: () => state,
+    };
+    await bridge.publishAreas({ maps, areas: [replacement] });
+    assert.deepEqual(bridge.areas, []);
+    assert.equal(state.supportedAreas[0].areaInfo.locationInfo.locationName, "Kitchen");
+    await assert.rejects(bridge.handleRunMode(MatterRunMode.CLEANING), /no longer available/);
 });

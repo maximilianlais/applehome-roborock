@@ -39,7 +39,9 @@ Der aktuell gereinigte Raum und sein Fortschritt werden noch nicht live ermittel
 
 Pro Reinigung können nur Räume einer Karte ausgewählt werden. Falls erforderlich, fordert die Bridge den Roborock-Adapter auf, diese Karte zu laden, und wartet auf die Bestätigung über `deviceStatus.map_status`. Erst danach werden die Räume ausgewählt und die Segmentreinigung gestartet. Ohne Bestätigung wird kein Reinigungsbefehl gesendet.
 
-Die Räume werden in der Reihenfolge der verfügbaren Raumdaten bereitgestellt und bei mehreren bekannten Karten mit deren Namen gekennzeichnet. Eine Auswahl über mehrere Karten wird unmittelbar abgelehnt. Apple Home bestimmt die tatsächliche Darstellung und ein mögliches Stockwerk-Auswahlfeld. Bei direkter Anmeldung liest der Adapter beim Start im Ruhezustand die gespeicherten Karten und Raumzuordnungen vom Roboter ein und stellt anschließend die ursprüngliche Karte wieder her. Schlägt das Einlesen fehl oder ist der Roboter beschäftigt, bleibt die Raumauswahl verborgen; den Adapter im Ruhezustand erneut starten.
+Die Räume werden in der Reihenfolge der verfügbaren Raumdaten bereitgestellt und bei mehreren bekannten Karten mit deren Namen gekennzeichnet. Eine Auswahl über mehrere Karten wird unmittelbar abgelehnt. Apple Home bestimmt die tatsächliche Darstellung und ein mögliches Stockwerk-Auswahlfeld.
+
+Karten und Räume werden alle fünf Minuten bei ruhendem Roboter aktualisiert und an Matter weitergegeben. Bei direkter Anmeldung lädt der Adapter dazu Karten gegebenenfalls vorübergehend auf den Roboter und stellt die ursprüngliche Karte anschließend wieder her. Währenddessen werden Reinigungsstarts und Fortsetzen abgelehnt. Ist die Wiederherstellung nicht möglich, bleibt die Reinigung gesperrt, bis sie bei einem späteren Versuch gelingt; der ausstehende Kartenstand wird auch über einen Adapterneustart gespeichert. Bei einzelnen Abruffehlern bleiben bereits bekannte Räume erhalten. Nach einem Neustart werden die Raumzuordnungen erneut eingelesen; ein dauerhafter Raum-Cache besteht noch nicht. Apple Home kann Änderungen zeitverzögert anzeigen.
 
 Status- und Fehlercodes werden in Matter-Zustände übersetzt; unbekannte Roborock-Zustände werden als gestoppt gemeldet. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung.
 
@@ -48,7 +50,7 @@ Status- und Fehlercodes werden in Matter-Zustände übersetzt; unbekannte Roboro
 - Der neue, eigenständige Adapter kopiert nicht das Homebridge-Plugin und ist derzeit auf die Roborock-V1-Zustände und -Befehle des S7 MaxV (`roborock.vacuum.a27`) ausgelegt.
 - Die Roborock-Befehle und die Matter-Einrichtung wurden noch nicht mit einem echten S7 MaxV Ultra überprüft. Insbesondere Fortsetzen und Kartenwechsel müssen am Gerät bestätigt werden.
 - matter.js ist eine Implementierungsbibliothek und keine Matter-Zertifizierung. Die Bridge verwendet derzeit eine Entwicklungs-Vendor-ID; für ein zertifiziertes kommerzielles Produkt sind eine produktive Vendor-ID und eine CSA-Zertifizierung erforderlich.
-- Falls keine Räume oder Karten vorhanden sind, die Karten im `ioBroker.roborock`-Adapter aktualisieren und die Bridge zur Erkennung neu starten.
+- Falls keine Räume oder Karten angezeigt werden, den Roboter im Ruhezustand lassen und das Adapterprotokoll sowie im Adapter-Modus die Karten in `ioBroker.roborock` prüfen.
 
 ## English
 
@@ -87,7 +89,9 @@ The currently cleaned room and its progress are not yet tracked live. Selected r
 
 Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map and waits for `deviceStatus.map_status` to confirm it before selecting the requested rooms and starting segment cleaning. If the switch is not confirmed, no cleaning command is sent.
 
-Rooms are published in the order of the available room data and labelled with their map name when multiple maps are known. A selection spanning multiple maps is rejected immediately. Apple Home controls the display and any floor selector. With direct login, the adapter reads saved maps and room mappings from the idle robot at startup and then restores the original map. If loading fails or the robot is busy, room selection remains hidden; restart the adapter when the robot is idle.
+Rooms are published in the order of the available room data and labelled with their map name when multiple maps are known. A selection spanning multiple maps is rejected immediately. Apple Home controls the display and any floor selector.
+
+Maps and rooms are refreshed every five minutes while the robot is idle and published to Matter. With direct login the adapter may temporarily load maps on the robot and then restores the original map. Cleaning starts and resumes are rejected during this process. If restoration fails, cleaning remains blocked until a later retry succeeds; the pending original map is also stored across adapter restarts. Previously known rooms are retained when individual requests fail. Room mappings are fetched again after restart; there is no persistent room cache yet. Apple Home may display changes with a delay.
 
 Status and error codes are translated to Matter states; unknown Roborock states are reported as stopped. S7 MaxV cleaning modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
 
@@ -96,7 +100,7 @@ Status and error codes are translated to Matter states; unknown Roborock states 
 - This new standalone adapter does not copy the Homebridge plugin and currently targets the Roborock V1 state and command layout used by the S7 MaxV (`roborock.vacuum.a27`).
 - Roborock commands and Matter commissioning have not yet been verified against a physical S7 MaxV Ultra. In particular, resume and map-switch behavior should be confirmed on-device.
 - matter.js is an implementation library, not a Matter certification. The bridge currently uses the development vendor ID; a production vendor ID and CSA certification are required for a certified commercial product.
-- If no room or floor states exist, refresh the robot's maps in `ioBroker.roborock` and restart the bridge to discover them.
+- If no rooms or maps are shown, leave the robot idle and check the adapter log and, in adapter mode, the maps in `ioBroker.roborock`.
 
 ## Entwicklung / Development
 

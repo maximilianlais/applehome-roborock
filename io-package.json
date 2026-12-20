@@ -1,7 +1,7 @@
 {
   "common": {
     "name": "applehome-roborock",
-    "version": "0.4.2",
+    "version": "0.4.3",
     "title": "Apple Home Roborock",
     "desc": "Standalone Matter bridge for Roborock robot vacuums",
     "authors": [
@@ -46,6 +46,18 @@
         "name": "Encrypted Roborock cloud session",
         "type": "string",
         "role": "text",
+        "read": true,
+        "write": false
+      },
+      "native": {}
+    },
+    {
+      "_id": "mapRestores",
+      "type": "state",
+      "common": {
+        "name": "Pending Roborock map restorations",
+        "type": "string",
+        "role": "json",
         "read": true,
         "write": false
       },

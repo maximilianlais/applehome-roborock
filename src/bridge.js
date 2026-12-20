@@ -24,6 +24,9 @@ import {
 import { RoborockCloudClient } from "./roborock-cloud.js";
 
 const { version: adapterVersion } = createRequire(import.meta.url)("../package.json");
+const MAP_REFRESH_INTERVAL = 5 * 60_000;
+const MAP_RESTORE_DELAY = 60_000;
+const IDLE_ROBOT_STATES = [3, 8, 100];
 
 export function matterSoftwareVersion(version) {
     const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
@@ -67,7 +70,12 @@ export class RoborockServiceAreaServer extends ServiceAreaBase {
                 };
             }
         }
-        return super.selectAreas(request);
+        const result = super.selectAreas(request);
+        if (result.status === ServiceArea.SelectAreasStatus.Success && request.newAreas.length === 0 &&
+            this.state.progress !== undefined) {
+            this.state.progress = [];
+        }
+        return result;
     }
 }
 
@@ -114,6 +122,14 @@ export class RoborockMatterBridge {
         this.cloudClient = null;
         this.cloudDevice = null;
         this.statusPollTimer = null;
+        this.mapRefreshTimer = null;
+        this.mapRefreshPromise = null;
+        this.cleaningCommandRunning = false;
+        this.restoreMapId = null;
+        this.restoreNotBefore = 0;
+        this.mapRestores = Object.create(null);
+        this.publishedAreas = [];
+        this.publishedMaps = [];
     }
 
     get config() {
@@ -164,6 +180,8 @@ export class RoborockMatterBridge {
             await this.createMatterNode(deviceId);
             await this.updateMatterState(this.status);
             await this.node.start();
+            if (this.stopped) return;
+            this.startMapRefreshTimer();
             this.adapter.log.info(
                 `Matter vacuum "${this.deviceName(deviceId)}" is ready on port ${Number(this.config.matterPort) || 5540}. Pair it with Apple Home using the setup code printed by matter.js.`,
             );
@@ -188,6 +206,7 @@ export class RoborockMatterBridge {
             if (!this.cloudDevice) {
                 throw new Error(`Roborock device ${deviceId} was not found in the account.`);
             }
+            await this.loadPendingMapRestores();
             this.status = { name: this.cloudDevice.name };
             await this.cloudClient.connectMqtt(async (duid, status) => {
                 if (duid !== deviceId) {
@@ -199,7 +218,7 @@ export class RoborockMatterBridge {
             try {
                 await this.loadDirectAreas();
             } catch (error) {
-                this.adapter.log.warn(`Roborock room maps are unavailable; room selection will be hidden: ${error}`);
+                this.adapter.log.warn(`Roborock room maps are unavailable; the adapter will retry: ${error}`);
             }
             if (this.stopped) {
                 return;
@@ -208,7 +227,9 @@ export class RoborockMatterBridge {
             await this.updateMatterState(this.status);
             await this.node.start();
             await this.pollDirectStatus();
+            if (this.stopped) return;
             this.statusPollTimer = setInterval(() => void this.pollDirectStatus(), 15_000);
+            this.startMapRefreshTimer();
             this.adapter.log.info(
                 `Direct Roborock login ready for "${this.deviceName(deviceId)}". Pair it with Apple Home using the setup code printed by matter.js.`,
             );
@@ -247,7 +268,7 @@ export class RoborockMatterBridge {
         if (current.mapId === mapId) {
             return;
         }
-        if (![3, 8, 100].includes(current.state)) {
+        if (!IDLE_ROBOT_STATES.includes(current.state)) {
             throw new Error("Cannot switch maps while the robot is busy.");
         }
         await this.cloudClient.request(this.cloudDevice, "load_multi_map", [mapId]);
@@ -256,7 +277,7 @@ export class RoborockMatterBridge {
             if (status.mapId === mapId) {
                 return;
             }
-            if (![3, 8, 100].includes(status.state)) {
+            if (!IDLE_ROBOT_STATES.includes(status.state)) {
                 throw new Error("Robot became busy while switching maps.");
             }
             await new Promise(resolve => setTimeout(resolve, 500));
@@ -264,10 +285,53 @@ export class RoborockMatterBridge {
         throw new Error(`Roborock did not confirm map ${mapId}.`);
     }
 
-    async loadDirectAreas() {
+    async loadPendingMapRestores() {
+        const state = await this.adapter.getStateAsync("mapRestores");
+        if (state?.val) {
+            const saved = JSON.parse(String(state.val));
+            if (saved?.version !== 1 || !saved.devices || typeof saved.devices !== "object" ||
+                Array.isArray(saved.devices) || Object.entries(saved.devices).some(([deviceId, pending]) =>
+                    !/^[\w-]+$/.test(deviceId) || !pending || !Number.isInteger(pending.mapId) ||
+                    pending.mapId < 0 || pending.mapId > 62 || !Number.isSafeInteger(pending.notBefore) ||
+                    pending.notBefore < 0)) {
+                throw new Error("Stored pending map restorations are invalid.");
+            }
+            this.mapRestores = Object.assign(Object.create(null), saved.devices);
+        } else {
+            this.mapRestores = Object.create(null);
+        }
+        const pending = this.mapRestores[this.cloudDevice.duid];
+        this.restoreMapId = pending?.mapId ?? null;
+        this.restoreNotBefore = pending?.notBefore ?? 0;
+    }
+
+    async setPendingMapRestore(mapId) {
+        const restores = Object.assign(Object.create(null), this.mapRestores);
+        if (mapId === null) {
+            delete restores[this.cloudDevice.duid];
+        } else {
+            restores[this.cloudDevice.duid] = { mapId, notBefore: Date.now() + MAP_RESTORE_DELAY };
+        }
+        await this.adapter.setStateAsync("mapRestores", {
+            val: JSON.stringify({ version: 1, devices: restores }),
+            ack: true,
+        });
+        this.mapRestores = restores;
+        this.restoreMapId = mapId;
+        this.restoreNotBefore = restores[this.cloudDevice.duid]?.notBefore ?? 0;
+    }
+
+    async fetchDirectAreas({ allowPartial = false } = {}) {
+        if (this.restoreMapId !== null) {
+            if (Date.now() < this.restoreNotBefore) {
+                throw new Error("Waiting for the previous map switch to settle before restoring the original map.");
+            }
+            await this.switchDirectMap(this.restoreMapId);
+            await this.setPendingMapRestore(null);
+        }
         const initial = await this.readDirectStatus();
-        if (![3, 8, 100].includes(initial.state)) {
-            throw new Error("Robot is busy; restart the adapter when it is idle to load rooms.");
+        if (!IDLE_ROBOT_STATES.includes(initial.state)) {
+            throw new Error("Robot is busy; rooms can only be refreshed when it is idle.");
         }
         const result = await this.cloudClient.request(this.cloudDevice, "get_multi_maps_list", []);
         const mapInfo = Array.isArray(result) ? result[0]?.map_info : null;
@@ -278,44 +342,90 @@ export class RoborockMatterBridge {
         const areas = [];
         const seenMaps = new Set();
         const roomNames = new Map((this.cloudClient.homeData?.rooms || []).map(room => [String(room.id), room.name]));
+        for (const map of mapInfo) {
+            if (!Number.isInteger(map?.mapFlag) || map.mapFlag < 0 || map.mapFlag > 62 || seenMaps.has(map.mapFlag)) {
+                throw new Error("Roborock returned an invalid or duplicate map ID.");
+            }
+            seenMaps.add(map.mapFlag);
+        }
+        if (!seenMaps.has(initial.mapId)) {
+            throw new Error(`The active map ${initial.mapId} is missing from the Roborock map list.`);
+        }
+        let restoreRecorded = false;
+        let switchUncertain = false;
         try {
             for (const map of mapInfo) {
                 const mapId = map?.mapFlag;
-                if (!Number.isInteger(mapId) || mapId < 0 || seenMaps.has(mapId)) {
-                    throw new Error("Roborock returned an invalid or duplicate map ID.");
+                if (this.stopped) {
+                    throw new Error("Adapter is stopping.");
                 }
-                seenMaps.add(mapId);
-                await this.switchDirectMap(mapId);
-                const mapping = await this.cloudClient.request(this.cloudDevice, "get_room_mapping", []);
-                const after = await this.readDirectStatus();
-                if (after.mapId !== mapId || ![3, 8, 100].includes(after.state) || !Array.isArray(mapping)) {
-                    throw new Error(`Could not verify room mapping for map ${mapId}.`);
-                }
-                const mapped = [];
-                for (const entry of mapping) {
-                    if (!Array.isArray(entry) || entry.length < 2 || !Number.isInteger(entry[0]) ||
-                        entry[0] < 0 || entry[0] >= 1_000_000 ||
-                        mapped.some(area => area.segmentId === entry[0])) {
-                        throw new Error(`Roborock returned invalid room mapping for map ${mapId}.`);
+                try {
+                    if (mapId !== initial.mapId && !restoreRecorded) {
+                        await this.setPendingMapRestore(initial.mapId);
+                        restoreRecorded = true;
                     }
-                    const areaId = mapId * 1_000_000 + entry[0];
-                    if (!Number.isSafeInteger(areaId) || areaId > 0xffffffff ||
-                        areas.some(area => area.areaId === areaId)) {
-                        throw new Error(`Room ID is out of range or duplicated on map ${mapId}.`);
+                    try {
+                        await this.switchDirectMap(mapId);
+                    } catch (error) {
+                        switchUncertain = true;
+                        throw error;
                     }
-                    mapped.push({
-                        areaId, mapId, segmentId: entry[0], objectId: "",
-                        name: roomNames.get(String(entry[1])) || `Room ${entry[1]}`,
-                    });
-                }
-                if (mapped.length) {
-                    maps.push({ mapId, name: typeof map.name === "string" && map.name.trim() ? map.name : `Map ${mapId}` });
-                    areas.push(...mapped);
+                    const mapping = await this.cloudClient.request(this.cloudDevice, "get_room_mapping", []);
+                    const after = await this.readDirectStatus();
+                    if (after.mapId !== mapId || !IDLE_ROBOT_STATES.includes(after.state) || !Array.isArray(mapping) ||
+                        (mapping.length === 0 && this.areas.some(area => area.mapId === mapId))) {
+                        throw new Error(`Could not verify room mapping for map ${mapId}.`);
+                    }
+                    const mapped = [];
+                    for (const entry of mapping) {
+                        if (!Array.isArray(entry) || entry.length < 2 || !Number.isInteger(entry[0]) ||
+                            entry[0] < 0 || entry[0] >= 1_000_000 ||
+                            !["string", "number"].includes(typeof entry[1]) || String(entry[1]).trim() === "" ||
+                            mapped.some(area => area.segmentId === entry[0])) {
+                            throw new Error(`Roborock returned invalid room mapping for map ${mapId}.`);
+                        }
+                        const areaId = mapId * 1_000_000 + entry[0];
+                        const roomId = String(entry[1]);
+                        const previous = this.areas.find(area => area.areaId === areaId && area.roomId === roomId);
+                        const cloudName = roomNames.get(roomId);
+                        mapped.push({
+                            areaId, mapId, segmentId: entry[0], roomId, objectId: "",
+                            name: typeof cloudName === "string" && cloudName.trim()
+                                ? cloudName : previous?.name || `Room ${roomId}`,
+                        });
+                    }
+                    if (mapped.length) {
+                        maps.push({ mapId, name: typeof map.name === "string" && map.name.trim() ? map.name : `Map ${mapId}` });
+                        areas.push(...mapped);
+                    }
+                } catch (error) {
+                    if (!allowPartial || switchUncertain) throw error;
+                    this.adapter.log.warn(`Could not refresh rooms for map ${mapId}; retaining previous rooms: ${error}`);
+                    const previousMap = this.maps.find(item => item.mapId === mapId);
+                    const previousAreas = this.areas.filter(area => area.mapId === mapId);
+                    if (previousMap && previousAreas.length) {
+                        maps.push({ ...previousMap, name: typeof map.name === "string" && map.name.trim() ? map.name : previousMap.name });
+                        areas.push(...previousAreas);
+                    }
                 }
             }
         } finally {
-            await this.switchDirectMap(initial.mapId);
+            if (restoreRecorded) {
+                try {
+                    await this.switchDirectMap(initial.mapId);
+                    if (!switchUncertain) {
+                        await this.setPendingMapRestore(null);
+                    }
+                } catch (error) {
+                    throw new Error(`Could not restore the original map ${initial.mapId}: ${error}`);
+                }
+            }
         }
+        return { maps, areas };
+    }
+
+    async loadDirectAreas() {
+        const { maps, areas } = await this.fetchDirectAreas();
         this.maps = maps;
         this.areas = areas;
     }
@@ -362,16 +472,112 @@ export class RoborockMatterBridge {
 
     async loadAreas() {
         try {
-            const floors = await this.adapter.getForeignObjectsAsync(`${this.deviceRoot}.floors.*`, "folder");
-            const floorObjects = await this.adapter.getForeignObjectsAsync(`${this.deviceRoot}.floors.*.*`, "state");
-            const result = buildAreas(floorObjects, floors);
+            const result = await this.fetchAdapterAreas();
             this.areas = result.areas;
             this.maps = result.maps;
         } catch (error) {
-            this.adapter.log.warn(`Roborock room maps are unavailable; room selection will be hidden: ${error}`);
+            this.adapter.log.warn(`Roborock room maps are unavailable; the adapter will retry: ${error}`);
             this.areas = [];
             this.maps = [];
         }
+    }
+
+    async fetchAdapterAreas() {
+        const floors = await this.adapter.getForeignObjectsAsync(`${this.deviceRoot}.floors.*`, "folder");
+        const floorObjects = await this.adapter.getForeignObjectsAsync(`${this.deviceRoot}.floors.*.*`, "state");
+        return buildAreas(floorObjects, floors);
+    }
+
+    startMapRefreshTimer() {
+        if (!this.stopped && !this.mapRefreshTimer) {
+            this.mapRefreshTimer = setInterval(() => void this.refreshAreas(), MAP_REFRESH_INTERVAL);
+        }
+    }
+
+    refreshAreas() {
+        if (this.stopped || this.cleaningCommandRunning || this.mapRefreshPromise || !this.endpoint) {
+            return this.mapRefreshPromise;
+        }
+        this.mapRefreshPromise = this.performMapRefresh().catch(error => {
+            if (!this.stopped || this.restoreMapId !== null) {
+                this.adapter.log.warn(`Could not refresh Roborock room maps; retaining previous rooms: ${error}`);
+            }
+        }).finally(() => {
+            this.mapRefreshPromise = null;
+        });
+        return this.mapRefreshPromise;
+    }
+
+    async performMapRefresh() {
+        let result;
+        if (this.cloudClient && this.cloudDevice) {
+            const status = await this.readDirectStatus();
+            if (!IDLE_ROBOT_STATES.includes(status.state)) return;
+            try {
+                await this.cloudClient.loadHomeData();
+            } catch (error) {
+                this.adapter.log.warn(`Could not refresh Roborock room names; retaining known names: ${error}`);
+            }
+            if (this.stopped) return;
+            result = await this.fetchDirectAreas({ allowPartial: true });
+        } else {
+            if (!IDLE_ROBOT_STATES.includes(Number(this.status.state))) return;
+            result = await this.fetchAdapterAreas();
+            if (!result.areas.length && this.areas.length) {
+                throw new Error("The Roborock adapter returned no rooms.");
+            }
+        }
+        if (!this.stopped) {
+            await this.publishAreas(result);
+        }
+    }
+
+    async publishAreas({ areas, maps }) {
+        let published;
+        let availableAreas;
+        await this.endpoint.act(async agent => {
+            const behavior = agent.get(RoborockServiceAreaServer);
+            const transaction = agent.context.transaction;
+            await transaction.begin();
+            await transaction.addResources(behavior);
+            const state = behavior.state;
+            const referencedIds = new Set([
+                ...state.selectedAreas,
+                ...state.progress.map(item => item.areaId),
+                ...(state.currentArea === null ? [] : [state.currentArea]),
+            ]);
+            availableAreas = areas.filter(area => {
+                if (!state.selectedAreas.includes(area.areaId)) return true;
+                const previous = this.publishedAreas.find(item => item.areaId === area.areaId);
+                return !previous || previous.roomId === undefined || area.roomId === undefined ||
+                    previous.roomId === area.roomId;
+            });
+            const visibleAreas = [...availableAreas];
+            const visibleMaps = [...maps];
+            for (const previous of this.publishedAreas) {
+                if (!referencedIds.has(previous.areaId) || visibleAreas.some(area => area.areaId === previous.areaId)) {
+                    continue;
+                }
+                visibleAreas.push(previous);
+                if (!visibleMaps.some(map => map.mapId === previous.mapId)) {
+                    const map = this.publishedMaps.find(item => item.mapId === previous.mapId);
+                    if (!map) throw new Error(`Missing previous map ${previous.mapId}.`);
+                    visibleMaps.push(map);
+                }
+            }
+            const { supportedAreas, supportedMaps } = getMatterAreasAndMaps(visibleAreas, visibleMaps);
+            if (JSON.stringify(state.supportedMaps) !== JSON.stringify(supportedMaps)) {
+                state.supportedMaps = supportedMaps;
+            }
+            if (JSON.stringify(state.supportedAreas) !== JSON.stringify(supportedAreas)) {
+                state.supportedAreas = supportedAreas;
+            }
+            published = { areas: visibleAreas, maps: visibleMaps };
+        });
+        this.areas = availableAreas;
+        this.maps = maps;
+        this.publishedAreas = published.areas;
+        this.publishedMaps = published.maps;
     }
 
     async createMatterNode(deviceId) {
@@ -415,7 +621,7 @@ export class RoborockMatterBridge {
             RoborockOperationalStateServer,
             RoborockRunModeServer,
             RoborockCleanModeServer,
-            ...(this.areas.length ? [RoborockServiceAreaServer] : []),
+            RoborockServiceAreaServer,
             PowerSourceServer.withFeatures(PowerSource.Feature.Battery, PowerSource.Feature.Rechargeable),
         );
         const { supportedAreas, supportedMaps } = getMatterAreasAndMaps(this.areas, this.maps);
@@ -445,19 +651,17 @@ export class RoborockMatterBridge {
                 supportedModes: matterModes(),
                 currentMode: getCleanModeIndex(this.status),
             },
-            ...(this.areas.length
-                ? {
-                      serviceArea: {
-                          supportedAreas,
-                          supportedMaps,
-                          selectedAreas: [],
-                          currentArea: null,
-                          progress: [],
-                      },
-                  }
-                : {}),
+            serviceArea: {
+                supportedAreas,
+                supportedMaps,
+                selectedAreas: [],
+                currentArea: null,
+                progress: [],
+            },
             powerSource: getBatteryAttributes(this.status),
         });
+        this.publishedAreas = this.areas;
+        this.publishedMaps = this.maps;
 
         this.endpoint.eventsOf(RoborockOperationalStateServer).pauseTriggered.on(() => this.sendCommand("app_pause"));
         this.endpoint.eventsOf(RoborockOperationalStateServer).resumeTriggered.on(() => this.resumeCleaning());
@@ -508,17 +712,34 @@ export class RoborockMatterBridge {
         if (mode !== MatterRunMode.CLEANING) {
             return;
         }
-        const selected = this.areas.length ? this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas : [];
-        const areaSelection = groupSelectedAreas(selected, this.areas);
-        if (areaSelection?.error) {
-            this.adapter.log.warn(areaSelection.error);
-            return;
+        await this.runCleaningCommand(async () => {
+            const selected = this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas;
+            const areaSelection = groupSelectedAreas(selected, this.areas);
+            if (areaSelection?.error) {
+                this.adapter.log.warn(areaSelection.error);
+                throw new Error(areaSelection.error);
+            }
+            if (!areaSelection) {
+                await this.sendCommand("app_start");
+                return;
+            }
+            await this.startRoomCleaning(areaSelection);
+        });
+    }
+
+    async runCleaningCommand(command) {
+        if (this.stopped || this.mapRefreshPromise || this.cleaningCommandRunning) {
+            throw new Error("Cannot start or resume cleaning while a map update or another cleaning command is running.");
         }
-        if (!areaSelection) {
-            await this.sendCommand("app_start");
-            return;
+        if (this.restoreMapId !== null) {
+            throw new Error(`Cannot start or resume cleaning until map ${this.restoreMapId} is restored.`);
         }
-        await this.startRoomCleaning(areaSelection);
+        this.cleaningCommandRunning = true;
+        try {
+            await command();
+        } finally {
+            this.cleaningCommandRunning = false;
+        }
     }
 
     async startRoomCleaning(selection) {
@@ -589,8 +810,14 @@ export class RoborockMatterBridge {
     }
 
     async resumeCleaning() {
-        const selected = this.areas.length ? this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas : [];
-        await this.sendCommand(selected.length ? "resume_segment_clean" : "app_start");
+        await this.runCleaningCommand(async () => {
+            const selected = this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas;
+            const selection = groupSelectedAreas(selected, this.areas);
+            if (selection?.error) {
+                throw new Error(selection.error);
+            }
+            await this.sendCommand(selected.length ? "resume_segment_clean" : "app_start");
+        });
     }
 
     async sendCommand(command) {
@@ -612,7 +839,12 @@ export class RoborockMatterBridge {
             clearInterval(this.statusPollTimer);
             this.statusPollTimer = null;
         }
+        if (this.mapRefreshTimer) {
+            clearInterval(this.mapRefreshTimer);
+            this.mapRefreshTimer = null;
+        }
         try {
+            await this.mapRefreshPromise;
             await this.cloudClient?.stop();
             await this.node?.close();
         } catch (error) {
