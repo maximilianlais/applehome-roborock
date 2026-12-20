@@ -29,6 +29,10 @@ Für die direkte Roborock-Anmeldung `Roborock authentication` auf `Direct Roboro
 2. Den Matter-Port `5540` beibehalten, sofern er auf diesem Host nicht bereits verwendet wird. Bei Bedarf einen festen Setup-Passcode und Discriminator setzen, um die Einrichtung nach einem Neustart zu wiederholen.
 3. Den Adapter starten und im Tab `Matter` den QR-Code mit Apple Home scannen oder den manuellen Setup-Code eingeben. Dort wird auch der Verbindungsstatus der Matter-Controller angezeigt.
 
+Ein unter `Name shown in Apple Home` eingetragener Name wird nach dem Adapterneustart als Matter-Knotenname gesetzt (maximal 32 UTF-8-Bytes). Bleibt das Feld leer, wird ein vom Matter-Controller gespeicherter Name nicht überschrieben. Apple Home kann einen eigenen Anzeigenamen beibehalten; diesen gegebenenfalls direkt in Apple Home ändern.
+
+Die Matter-Softwareversion entspricht der Adapterversion; die Anzeige in Apple Home hängt vom Controller ab.
+
 Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und Reinigungsstatus, Start/Stopp, Pause/Fortsetzen, Rückkehr zur Ladestation, Reinigungsmodi und Akkustatus bereit. Wenn der Roborock-Adapter Raumzustände angelegt hat, können auch Karten und Räume ausgewählt werden. Die Raumliste basiert auf den booleschen Zuständen `Devices.<DUID>.floors.<mapId>.<segmentId>`.
 
 Der aktuell gereinigte Raum und sein Fortschritt werden noch nicht live ermittelt. Ausgewählte Räume bleiben daher bis zu einer zuverlässigen Positionsmeldung als ausstehend markiert.
@@ -72,6 +76,10 @@ For direct Roborock authentication, set `Roborock authentication` to `Direct Rob
 1. For direct login, enter the Roborock credentials and region, test the login and enter the emailed verification code if requested. Then select the vacuum from the device list. In adapter mode, enter the Roborock instance (for example `roborock.0`) and the DUID from `Devices.<DUID>`.
 2. Keep the Matter port at `5540` unless it is already used on this host. Set a fixed setup passcode and discriminator if needed to commission the device again after a restart.
 3. Start the adapter and scan the QR code in the `Matter` tab with Apple Home or enter the manual setup code. The tab also shows the active Matter controller connection status.
+
+The `Name shown in Apple Home` setting is applied as the Matter node label after an adapter restart (maximum 32 UTF-8 bytes). If left blank, a controller's stored label is not overwritten. Apple Home may retain its own display name; change it in Apple Home if necessary.
+
+The Matter software version follows the adapter version; its display depends on the controller.
 
 The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes and battery status. When the Roborock adapter has created room states, maps and rooms can also be selected. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RoborockMatterBridge } from "../src/bridge.js";
+import { matterSoftwareVersion, RoborockMatterBridge } from "../src/bridge.js";
 import { OperationalState } from "@matter/main/clusters";
 
 test("provides the Matter QR code and reports active controller sessions", () => {
@@ -66,6 +66,37 @@ test("reports when no Matter controller is currently connected", () => {
     bridge.node = { state: { sessions: { sessions: {} } } };
 
     assert.equal(bridge.getMatterConnectionStatus(), "No Matter controller connected.");
+});
+
+test("updates the persisted Matter node label from the configured name", async () => {
+    const bridge = new RoborockMatterBridge({ config: { deviceName: "  Staubsauger  " } });
+    const updates = [];
+    bridge.node = { set: async value => updates.push(value) };
+
+    await bridge.syncConfiguredDeviceName();
+    assert.deepEqual(updates, [{ basicInformation: { nodeLabel: "Staubsauger" } }]);
+});
+
+test("does not overwrite a controller's name when the configured name is blank", async () => {
+    const bridge = new RoborockMatterBridge({ config: { deviceName: "  " } });
+    bridge.status.name = "Roborock";
+    bridge.node = { set: async () => assert.fail("unexpected label write") };
+
+    assert.equal(bridge.deviceName("test"), "Roborock");
+    await bridge.syncConfiguredDeviceName();
+});
+
+test("rejects configured names exceeding the Matter UTF-8 byte limit", async () => {
+    const bridge = new RoborockMatterBridge({ config: { deviceName: "Ä".repeat(17) } });
+    bridge.node = { set: async () => assert.fail("unexpected label write") };
+    await assert.rejects(bridge.syncConfiguredDeviceName(), /32 UTF-8 bytes/);
+});
+
+test("encodes semantic adapter versions monotonically for Matter", () => {
+    assert.equal(matterSoftwareVersion("0.4.1"), 4001);
+    assert.ok(matterSoftwareVersion("0.5.0") > matterSoftwareVersion("0.4.999"));
+    assert.throws(() => matterSoftwareVersion("0.4.1-beta"), /Invalid adapter version/);
+    assert.throws(() => matterSoftwareVersion("0.1000.0"), /exceeds/);
 });
 
 test("publishes an operational error for error states without an error code", async () => {

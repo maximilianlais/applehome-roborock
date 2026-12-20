@@ -1,4 +1,5 @@
 import { DeviceTypeId, ServerNode, VendorId } from "@matter/main";
+import { createRequire } from "node:module";
 import { PowerSourceServer } from "@matter/main/behaviors";
 import { ModeBase, OperationalState, PowerSource, RvcCleanMode, RvcOperationalState, RvcRunMode, ServiceArea } from "@matter/main/clusters";
 import { RoboticVacuumCleanerDevice } from "@matter/main/devices";
@@ -21,6 +22,21 @@ import {
     RoborockRunModeServer,
 } from "./rvc-behaviors.js";
 import { RoborockCloudClient } from "./roborock-cloud.js";
+
+const { version: adapterVersion } = createRequire(import.meta.url)("../package.json");
+
+export function matterSoftwareVersion(version) {
+    const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+    if (!match) {
+        throw new Error(`Invalid adapter version for Matter: ${version}`);
+    }
+    const [, major, minor, patch] = match.map(Number);
+    const value = major * 1_000_000 + minor * 1_000 + patch;
+    if (minor >= 1000 || patch >= 1000 || !Number.isSafeInteger(value) || value > 0xffffffff) {
+        throw new Error(`Adapter version exceeds Matter version limits: ${version}`);
+    }
+    return value;
+}
 
 const DEFAULT_OPERATIONAL_STATES = [
     RvcOperationalState.OperationalState.Stopped,
@@ -289,7 +305,19 @@ export class RoborockMatterBridge {
     }
 
     deviceName(deviceId) {
-        return String(this.config.deviceName || this.status.name || `Roborock ${deviceId}`).trim();
+        return String(this.config.deviceName || "").trim() ||
+            String(this.status.name || "").trim() || `Roborock ${deviceId}`;
+    }
+
+    async syncConfiguredDeviceName() {
+        const name = String(this.config.deviceName || "").trim();
+        if (!name) {
+            return;
+        }
+        if (Buffer.byteLength(name, "utf8") > 32) {
+            throw new Error("The configured Matter device name must not exceed 32 UTF-8 bytes.");
+        }
+        await this.node.set({ basicInformation: { nodeLabel: name } });
     }
 
     async readStatus() {
@@ -333,6 +361,9 @@ export class RoborockMatterBridge {
     async createMatterNode(deviceId) {
         const setup = matterSetupValues(this.config);
         const name = this.deviceName(deviceId);
+        if (String(this.config.deviceName || "").trim() && Buffer.byteLength(name, "utf8") > 32) {
+            throw new Error("The configured Matter device name must not exceed 32 UTF-8 bytes.");
+        }
         const nodeId = `roborock-${deviceId.replace(/[^\w-]/g, "-")}`.slice(0, 32);
         const deviceType = RoboticVacuumCleanerDevice.deviceType;
         this.node = await ServerNode.create({
@@ -357,11 +388,12 @@ export class RoborockMatterBridge {
                 uniqueId: nodeId.replace(/-/g, ""),
                 hardwareVersion: 1,
                 hardwareVersionString: "1",
-                softwareVersion: 1,
-                softwareVersionString: "0.3.4",
+                softwareVersion: matterSoftwareVersion(adapterVersion),
+                softwareVersionString: adapterVersion,
                 reachable: true,
             },
         });
+        await this.syncConfiguredDeviceName();
 
         const endpointType = RoboticVacuumCleanerDevice.with(
             RoborockOperationalStateServer,
