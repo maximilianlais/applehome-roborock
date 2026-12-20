@@ -1,6 +1,11 @@
+import * as crypto from "node:crypto";
 import * as utils from "@iobroker/adapter-core";
 import { RoborockMatterBridge } from "./src/bridge.js";
-import { getRoborockDeviceOptions, RoborockCloudClient } from "./src/roborock-cloud.js";
+import {
+    getRoborockDeviceOptions,
+    RoborockCloudClient,
+    RoborockTwoStepRequiredError,
+} from "./src/roborock-cloud.js";
 
 class AppleHomeRoborock extends utils.Adapter {
     constructor(options = {}) {
@@ -8,7 +13,7 @@ class AppleHomeRoborock extends utils.Adapter {
             ...options,
             name: "applehome-roborock",
         });
-
+        this.roborockDeviceOptionsCache = new Map();
         this.bridge = new RoborockMatterBridge(this);
         this.on("ready", () => void this.bridge.start());
         this.on("stateChange", (id, state) => void this.bridge.onForeignStateChange(id, state));
@@ -30,11 +35,25 @@ class AppleHomeRoborock extends utils.Adapter {
             return;
         }
 
+        const cacheKey = JSON.stringify([
+            String(config.username).trim().toLowerCase(),
+            String(config.region || "eu"),
+            crypto.createHash("sha256").update(String(config.password)).digest("hex"),
+        ]);
+        if (obj.command === "getRoborockDevices" && this.roborockDeviceOptionsCache.has(cacheKey)) {
+            this.sendTo(obj.from, obj.command, this.roborockDeviceOptionsCache.get(cacheKey), obj.callback);
+            return;
+        }
+
         try {
-            const client = new RoborockCloudClient(config);
+            const client = new RoborockCloudClient(config, this);
             const devices = await client.login();
+            await client.persistSession();
+            const options = getRoborockDeviceOptions(devices);
+            this.roborockDeviceOptionsCache.clear();
+            this.roborockDeviceOptionsCache.set(cacheKey, options);
             if (obj.command === "getRoborockDevices") {
-                this.sendTo(obj.from, obj.command, getRoborockDeviceOptions(devices), obj.callback);
+                this.sendTo(obj.from, obj.command, options, obj.callback);
                 return;
             }
 
@@ -43,6 +62,10 @@ class AppleHomeRoborock extends utils.Adapter {
             }, obj.callback);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            if (error instanceof RoborockTwoStepRequiredError) {
+                this.sendTo(obj.from, obj.command, { result: message }, obj.callback);
+                return;
+            }
             this.log.warn(`Roborock settings login failed: ${message}`);
             this.sendTo(obj.from, obj.command, { error: message }, obj.callback);
         }

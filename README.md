@@ -9,7 +9,7 @@ Eine eigenständige Matter-Bridge, die einen Roborock-Saugroboter als native Sau
 ### Voraussetzungen und Installation
 
 - Node.js ab Version 22.19.0 auf dem ioBroker-Host.
-- Ein installierter `ioBroker.roborock`-Adapter, der mit dem Roborock-Konto verbunden ist.
+- Für direkte Anmeldung: ein Roborock-Konto. Alternativ: ein installierter `ioBroker.roborock`-Adapter, der mit dem Konto verbunden ist.
 
 Auf dem angegebenen ioBroker-Host installieren:
 
@@ -23,9 +23,9 @@ Falls nach der Installation noch keine Instanz vorhanden ist, diese in der ioBro
 
 ### Einrichtung
 
-Für die direkte Roborock-Anmeldung `Roborock authentication` auf `Direct Roborock login (email/password)` setzen und E-Mail, Passwort sowie Region eintragen. Über `Test Roborock login` lassen sich die Zugangsdaten prüfen; die Geräteliste wird in `Roborock device` geladen und die DUID dort ausgewählt. Alternativ kann `Existing ioBroker.roborock adapter` gewählt werden; dann sind weiterhin `Roborock adapter instance` und `DUID` erforderlich.
+Für die direkte Roborock-Anmeldung `Roborock authentication` auf `Direct Roborock login (email/password)` setzen und E-Mail, Passwort sowie Region eintragen. Über `Test Roborock login` lassen sich die Zugangsdaten prüfen. Falls Roborock eine Zwei-Schritt-Bestätigung verlangt, den per E-Mail erhaltenen sechsstelligen Code ins temporäre Codefeld eintragen und den Login erneut testen. Danach wird die Geräteliste in `Roborock device` geladen und die DUID kann ausgewählt werden. Die erfolgreiche Roborock-Sitzung wird verschlüsselt lokal gespeichert, damit der Adapter sie nach einem Neustart weiterverwenden kann; der Bestätigungscode selbst wird nicht gespeichert. Alternativ kann `Existing ioBroker.roborock adapter` gewählt werden; dann sind weiterhin `Roborock adapter instance` und `DUID` erforderlich.
 
-1. Bei direkter Anmeldung die Roborock-Zugangsdaten und Region eintragen, den Login testen und den Roboter aus der Geräteliste auswählen. Im Adapter-Modus stattdessen die Roborock-Instanz (zum Beispiel `roborock.0`) und die DUID aus `Devices.<DUID>` eintragen.
+1. Bei direkter Anmeldung die Roborock-Zugangsdaten und Region eintragen, den Login testen und gegebenenfalls den per E-Mail erhaltenen Bestätigungscode eingeben. Anschließend den Roboter aus der Geräteliste auswählen. Im Adapter-Modus stattdessen die Roborock-Instanz (zum Beispiel `roborock.0`) und die DUID aus `Devices.<DUID>` eintragen.
 2. Den Matter-Port `5540` beibehalten, sofern er auf diesem Host nicht bereits verwendet wird. Bei Bedarf einen festen Setup-Passcode und Discriminator setzen, um die Einrichtung nach einem Neustart zu wiederholen.
 3. Den Adapter starten und das Matter-Gerät mit dem von matter.js ausgegebenen Setup-Code zu Apple Home hinzufügen.
 
@@ -49,7 +49,7 @@ An independent Matter bridge that publishes a Roborock robot vacuum as Apple's n
 ### Requirements and installation
 
 - Node.js 22.19.0 or later on the ioBroker host.
-- An installed `ioBroker.roborock` adapter connected to the Roborock account.
+- For direct login: a Roborock account. Alternatively: an installed `ioBroker.roborock` adapter connected to the account.
 
 Install on the specified ioBroker host:
 
@@ -63,9 +63,9 @@ If no instance exists after installation, add one in the ioBroker Admin interfac
 
 ### Setup
 
-For direct Roborock authentication, set `Roborock authentication` to `Direct Roborock login (email/password)` and enter the account email, password and region. Use `Test Roborock login` to verify the credentials; the device list is loaded into `Roborock device`, where you can select the DUID. Alternatively, select `Existing ioBroker.roborock adapter`; then the `Roborock adapter instance` and DUID settings are used.
+For direct Roborock authentication, set `Roborock authentication` to `Direct Roborock login (email/password)` and enter the account email, password and region. Use `Test Roborock login` to verify the credentials. If Roborock requires two-step verification, enter the six-digit code sent by email in the temporary code field and test the login again. The device list then loads into `Roborock device`, where you can select the DUID. The successful Roborock session is stored encrypted locally so the adapter can reuse it after restart; the verification code itself is not stored. Alternatively, select `Existing ioBroker.roborock adapter`; then the `Roborock adapter instance` and DUID settings are used.
 
-1. For direct login, enter the Roborock credentials and region, test the login and select the vacuum from the device list. In adapter mode, enter the Roborock instance (for example `roborock.0`) and the DUID from `Devices.<DUID>`.
+1. For direct login, enter the Roborock credentials and region, test the login and enter the emailed verification code if requested. Then select the vacuum from the device list. In adapter mode, enter the Roborock instance (for example `roborock.0`) and the DUID from `Devices.<DUID>`.
 2. Keep the Matter port at `5540` unless it is already used on this host. Set a fixed setup passcode and discriminator if needed to commission the device again after a restart.
 3. Start the adapter and add the Matter accessory in Apple Home using the setup code announced by matter.js.
 

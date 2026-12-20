@@ -39,6 +39,13 @@
       ],
       "hidden": "data.loginMethod !== 'cloud'"
     },
+    "_verificationCode": {
+      "type": "text",
+      "label": "Temporary Roborock email verification code",
+      "default": "",
+      "maxLength": 6,
+      "hidden": "data.loginMethod !== 'cloud'"
+    },
     "_testLogin": {
       "type": "sendTo",
       "command": "testRoborockLogin",
@@ -46,7 +53,7 @@
       "icon": "auth",
       "showProcess": true,
       "timeout": 60000,
-      "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\"}",
+      "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\",\"verificationCode\":\"${data._verificationCode}\"}",
       "hidden": "data.loginMethod !== 'cloud'"
     },
     "sourceInstance": {
@@ -64,8 +71,8 @@
     "selectedDeviceId": {
       "type": "selectSendTo",
       "command": "getRoborockDevices",
-      "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\"}",
-      "alsoDependsOn": ["username", "password", "region"],
+      "jsonData": "{\"username\":\"${data.username}\",\"password\":\"${data.password}\",\"region\":\"${data.region}\",\"verificationCode\":\"${data._verificationCode}\"}",
+      "alsoDependsOn": ["username", "password", "region", "_verificationCode"],
       "manual": true,
       "noTranslation": true,
       "label": "Roborock device",

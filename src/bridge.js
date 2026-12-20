@@ -122,8 +122,9 @@ export class RoborockMatterBridge {
             return;
         }
         try {
-            this.cloudClient = new RoborockCloudClient(this.adapter.config);
+            this.cloudClient = new RoborockCloudClient(this.adapter.config, this.adapter);
             const devices = await this.cloudClient.login();
+            await this.cloudClient.persistSession();
             this.cloudDevice = devices.find(device => device.duid === deviceId);
             if (!this.cloudDevice) {
                 throw new Error(`Roborock device ${deviceId} was not found in the account.`);
@@ -241,7 +242,7 @@ export class RoborockMatterBridge {
                 hardwareVersion: 1,
                 hardwareVersionString: "1",
                 softwareVersion: 1,
-                softwareVersionString: "0.3.1",
+                softwareVersionString: "0.3.2",
                 reachable: true,
             },
         });

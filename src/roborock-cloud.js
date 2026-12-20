@@ -11,6 +11,18 @@ const REGION_CONFIG = {
 
 const SALT = "TXdfu$jyZ#TZHsg4";
 
+export class RoborockTwoStepRequiredError extends Error {
+    constructor() {
+        super("Roborock requested two-step verification. A code has been sent to your account email.");
+        this.name = "RoborockTwoStepRequiredError";
+    }
+}
+
+export function requiresRoborockTwoStep(result) {
+    const message = String(result?.msg || result?.message || "").toLowerCase();
+    return Number(result?.code) === 2031 || /need two[- ]step|two[- ]step.*valid|two[- ]factor|2fa/.test(message);
+}
+
 export function getRoborockDeviceOptions(devices) {
     const seen = new Set();
     return (Array.isArray(devices) ? devices : [])
@@ -75,8 +87,9 @@ function requireCrc32(buffer) {
 }
 
 export class RoborockCloudClient {
-    constructor(config) {
+    constructor(config, adapter = null) {
         this.config = config;
+        this.adapter = adapter;
         this.userData = null;
         this.realApi = null;
         this.homeData = null;
@@ -95,10 +108,9 @@ export class RoborockCloudClient {
         const password = String(this.config.password || "");
         const region = String(this.config.region || "eu").trim().toLowerCase();
         const regionConfig = REGION_CONFIG[region] || REGION_CONFIG.eu;
-        if (!username || !password) {
-            throw new Error("Configure Roborock email and password.");
+        if (!username) {
+            throw new Error("Configure the Roborock account email.");
         }
-
         const loginApi = axios.create({
             baseURL: regionConfig.apiBaseUrl,
             timeout: 10_000,
@@ -110,33 +122,43 @@ export class RoborockCloudClient {
                 header_phonesystem: "Android",
             },
         });
-
-        const nonce = crypto.randomBytes(12).toString("base64").substring(0, 16).replace(/\+/g, "X").replace(/\//g, "Y");
-        const signResponse = await loginApi.post(`api/v3/key/sign?s=${nonce}`);
-        const k = signResponse.data?.data?.k;
-        if (!k) {
-            throw new Error("Roborock login signing failed.");
-        }
-
-        const derivedKey = k.slice(4) + k.slice(0, 4);
-        const cipher = crypto.createCipheriv("aes-128-ecb", Buffer.from(derivedKey, "utf8"), null);
-        const encryptedPassword = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]).toString("base64");
-
-        const params = new URLSearchParams({
-            email: username,
-            password: encryptedPassword,
-            majorVersion: "14",
-            minorVersion: "0",
-        });
-        const loginResponse = await loginApi.post("api/v4/auth/email/login/pwd", params.toString(), {
-            headers: { "x-mercy-k": k, "x-mercy-ks": nonce },
-        });
-        if (loginResponse.data?.code !== 200 || !loginResponse.data?.data?.token || !loginResponse.data?.data?.rriot) {
-            throw new Error(`Roborock login failed: ${loginResponse.data?.msg || "unknown error"}`);
-        }
-
         this.loginApi = loginApi;
-        this.userData = loginResponse.data.data;
+        if (await this.restoreSession(username, region)) {
+            return this.devices;
+        }
+        if (!password) {
+            throw new Error("Configure the Roborock account password.");
+        }
+
+        const verificationCode = String(this.config.verificationCode || "").trim();
+        let loginResult;
+        if (verificationCode) {
+            loginResult = await this.loginWithEmailCode(loginApi, username, regionConfig, verificationCode);
+        } else {
+            const signature = await this.getLoginSignature(loginApi);
+            const derivedKey = signature.k.slice(4) + signature.k.slice(0, 4);
+            const cipher = crypto.createCipheriv("aes-128-ecb", Buffer.from(derivedKey, "utf8"), null);
+            const encryptedPassword = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]).toString("base64");
+            const params = new URLSearchParams({
+                email: username,
+                password: encryptedPassword,
+                majorVersion: "14",
+                minorVersion: "0",
+            });
+            loginResult = await this.postLogin(loginApi, "api/v4/auth/email/login/pwd", params.toString(), {
+                headers: { "x-mercy-k": signature.k, "x-mercy-ks": signature.nonce },
+            });
+            if (requiresRoborockTwoStep(loginResult)) {
+                await this.requestEmailCode(loginApi, username);
+                throw new RoborockTwoStepRequiredError();
+            }
+        }
+
+        if (loginResult?.code !== 200 || !loginResult?.data?.token || !loginResult?.data?.rriot) {
+            throw new Error(`Roborock login failed: ${loginResult?.msg || "unknown error"}`);
+        }
+
+        this.userData = loginResult.data;
         this.loginApi.defaults.headers.common.Authorization = this.userData.token;
         await this.initializeRealApi(loginApi);
         await this.loadHomeData();
@@ -144,7 +166,111 @@ export class RoborockCloudClient {
         return this.devices;
     }
 
-    async initializeRealApi(loginApi) {
+    async restoreSession(username, region) {
+        if (!this.adapter) {
+            return false;
+        }
+        const state = await this.adapter.getStateAsync("cloudSession");
+        if (!state?.val) {
+            return false;
+        }
+        const saved = JSON.parse(this.adapter.decrypt(String(state.val)));
+        if (saved.username !== username.toLowerCase() || saved.region !== region || !saved.userData?.token || !saved.userData?.rriot) {
+            return false;
+        }
+
+        this.userData = saved.userData;
+        this.loginApi.defaults.headers.common.Authorization = this.userData.token;
+        await this.initializeRealApi();
+        try {
+            await this.loadHomeData();
+        } catch (error) {
+            if (!this.isInvalidSessionError(error)) {
+                throw error;
+            }
+            this.userData = null;
+            this.realApi = null;
+            await this.adapter.setStateAsync("cloudSession", { val: "", ack: true });
+            return false;
+        }
+        this.devices = [...(this.homeData?.devices || []), ...(this.homeData?.receivedDevices || [])];
+        return true;
+    }
+
+    isInvalidSessionError(error) {
+        const response = error?.response;
+        const responseData = response?.data;
+        const message = String(responseData?.msg || responseData?.message || "").toLowerCase();
+        return response?.status === 401 || Number(responseData?.code) === 401 ||
+            message.includes("invalid token") || message.includes("auth_failed") ||
+            String(error?.message || "").toLowerCase().includes("invalid roborock cloud session");
+    }
+
+    async persistSession() {
+        if (!this.adapter || !this.userData) {
+            return;
+        }
+        const username = String(this.config.username).trim().toLowerCase();
+        const region = String(this.config.region || "eu").trim().toLowerCase();
+        const encrypted = this.adapter.encrypt(JSON.stringify({
+            username,
+            region,
+            userData: this.userData,
+        }));
+        await this.adapter.setStateAsync("cloudSession", { val: encrypted, ack: true });
+    }
+
+    async getLoginSignature(loginApi) {
+        const nonce = crypto.randomBytes(12).toString("base64").substring(0, 16).replace(/\+/g, "X").replace(/\//g, "Y");
+        const response = await loginApi.post(`api/v3/key/sign?s=${nonce}`);
+        const k = response.data?.data?.k;
+        if (!k) {
+            throw new Error("Roborock login signing failed.");
+        }
+        return { nonce, k };
+    }
+
+    async postLogin(loginApi, path, body, options) {
+        try {
+            const response = await loginApi.post(path, body, options);
+            return response.data;
+        } catch (error) {
+            const responseData = error?.response?.data;
+            if (responseData && typeof responseData === "object" && "code" in responseData) {
+                return responseData;
+            }
+            throw error;
+        }
+    }
+
+    async requestEmailCode(loginApi, username) {
+        const params = new URLSearchParams({
+            type: "login",
+            email: username,
+            platform: "",
+        });
+        const response = await loginApi.post("api/v4/email/code/send", params.toString());
+        if (response.data?.code !== 200) {
+            throw new Error(`Could not send Roborock verification code: ${response.data?.msg || "unknown error"}`);
+        }
+    }
+
+    async loginWithEmailCode(loginApi, username, regionConfig, code) {
+        const signature = await this.getLoginSignature(loginApi);
+        const params = new URLSearchParams({
+            country: regionConfig.loginCountry,
+            countryCode: regionConfig.loginCountryCode,
+            email: username,
+            code,
+            majorVersion: "14",
+            minorVersion: "0",
+        });
+        return this.postLogin(loginApi, "api/v4/auth/email/login/code", params.toString(), {
+            headers: { "x-mercy-k": signature.k, "x-mercy-ks": signature.nonce },
+        });
+    }
+
+    async initializeRealApi() {
         const rriot = this.userData.rriot;
         this.realApi = axios.create({
             baseURL: rriot.r.a,
@@ -172,11 +298,19 @@ export class RoborockCloudClient {
 
     async loadHomeData() {
         const homeResponse = await this.loginApi.get("api/v1/getHomeDetail");
+        if (Number(homeResponse.data?.code) === 401 ||
+            /invalid token|auth_failed/i.test(String(homeResponse.data?.msg || ""))) {
+            throw new Error("Invalid Roborock cloud session.");
+        }
         const rrHomeId = homeResponse.data?.data?.rrHomeId;
         if (!rrHomeId) {
             throw new Error("Could not determine the Roborock home.");
         }
         const response = await this.realApi.get(`v3/user/homes/${rrHomeId}`);
+        if (Number(response.data?.code) === 401 ||
+            /invalid token|auth_failed/i.test(String(response.data?.msg || ""))) {
+            throw new Error("Invalid Roborock cloud session.");
+        }
         if (!response.data?.success || !response.data?.result) {
             throw new Error("Could not load Roborock home devices.");
         }
