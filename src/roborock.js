@@ -170,6 +170,68 @@ export function buildAreas(floorObjects, mapObjects = {}) {
     };
 }
 
+function matterName(value, limit = 64) {
+    let result = "";
+    for (const character of value) {
+        if (Buffer.byteLength(result + character, "utf8") > limit) {
+            break;
+        }
+        result += character;
+    }
+    return result.trim();
+}
+
+function uniqueMatterName(base, used) {
+    let name = matterName(base);
+    for (let index = 2; used.has(name); index++) {
+        const suffix = ` ${index}`;
+        name = matterName(base, 64 - Buffer.byteLength(suffix, "utf8")) + suffix;
+    }
+    used.add(name);
+    return name;
+}
+
+export function getMatterAreasAndMaps(areas, maps) {
+    const collator = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
+    const usedMapNames = new Set();
+    const usedAreaNames = new Set();
+    const mapIds = new Set(areas.map(area => area.mapId));
+    const supportedMaps = maps.filter(map => mapIds.has(map.mapId))
+        .sort((a, b) => a.mapId - b.mapId)
+        .map(map => ({
+            mapId: map.mapId,
+            name: uniqueMatterName(String(map.name || `Map ${map.mapId}`).trim() || `Map ${map.mapId}`, usedMapNames),
+        }))
+        .sort((a, b) => collator.compare(a.name, b.name) || a.mapId - b.mapId);
+    const mapNames = new Map(supportedMaps.map(map => [map.mapId, map.name]));
+    for (const area of areas) {
+        if (!mapNames.has(area.mapId)) {
+            throw new Error(`Room ${area.areaId} references unknown map ${area.mapId}.`);
+        }
+    }
+    const supportedAreas = [...areas].sort((a, b) =>
+        collator.compare(mapNames.get(a.mapId) || "", mapNames.get(b.mapId) || "") ||
+        collator.compare(a.name, b.name) || a.areaId - b.areaId,
+    ).map(area => {
+        const roomName = String(area.name || "").trim() || `Room ${area.areaId}`;
+        const mapName = mapNames.get(area.mapId);
+        const name = supportedMaps.length > 1 ? `${matterName(mapName, 30)} - ${roomName}` : roomName;
+        return {
+            areaId: area.areaId,
+            mapId: area.mapId,
+            areaInfo: {
+                locationInfo: {
+                    locationName: uniqueMatterName(name, usedAreaNames),
+                    floorNumber: null,
+                    areaType: null,
+                },
+                landmarkInfo: null,
+            },
+        };
+    });
+    return { supportedAreas, supportedMaps };
+}
+
 export function groupSelectedAreas(selectedAreaIds, areas) {
     const selected = new Set(selectedAreaIds ?? []);
     const matches = areas.filter(area => selected.has(area.areaId));

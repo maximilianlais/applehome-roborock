@@ -8,6 +8,7 @@ import {
     getBatteryAttributes,
     getCleanModeIndex,
     getModeCommand,
+    getMatterAreasAndMaps,
     getOperationalState,
     getRunMode,
     groupSelectedAreas,
@@ -280,18 +281,7 @@ export class RoborockMatterBridge {
             ...(this.areas.length ? [RoborockServiceAreaServer] : []),
             PowerSourceServer.withFeatures(PowerSource.Feature.Battery, PowerSource.Feature.Rechargeable),
         );
-        const supportedAreas = this.areas.map(area => ({
-            areaId: area.areaId,
-            mapId: area.mapId,
-            areaInfo: {
-                locationInfo: {
-                    locationName: area.name,
-                    floorNumber: area.mapId,
-                    areaType: null,
-                },
-                landmarkInfo: null,
-            },
-        }));
+        const { supportedAreas, supportedMaps } = getMatterAreasAndMaps(this.areas, this.maps);
         this.endpoint = await this.node.add(endpointType, {
             id: "roborock-vacuum",
             rvcOperationalState: {
@@ -322,7 +312,7 @@ export class RoborockMatterBridge {
                 ? {
                       serviceArea: {
                           supportedAreas,
-                          supportedMaps: this.maps,
+                          supportedMaps,
                           selectedAreas: [],
                           currentArea: null,
                           progress: [],

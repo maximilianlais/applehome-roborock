@@ -5,6 +5,7 @@ import {
     getBatteryAttributes,
     getCleanModeIndex,
     getModeCommand,
+    getMatterAreasAndMaps,
     getOperationalState,
     getRunMode,
     groupSelectedAreas,
@@ -115,4 +116,44 @@ test("builds Matter room and map IDs from Roborock floor states", () => {
         areaIds: [1_000_018],
         segmentIds: [18],
     });
+});
+
+test("publishes rooms sorted and labelled by their actual map without treating map IDs as floors", () => {
+    const areas = [
+        { areaId: 16, mapId: 0, name: "Wohnzimmer" },
+        { areaId: 17, mapId: 0, name: "Bad" },
+        { areaId: 1_000_016, mapId: 1, name: "Bad" },
+    ];
+    const maps = [{ mapId: 1, name: "Obergeschoss" }, { mapId: 0, name: "Erdgeschoss" }];
+    const result = getMatterAreasAndMaps(areas, maps);
+    assert.deepEqual(result.supportedAreas.map(area => [area.areaId, area.areaInfo.locationInfo.locationName]), [
+        [17, "Erdgeschoss - Bad"],
+        [16, "Erdgeschoss - Wohnzimmer"],
+        [1_000_016, "Obergeschoss - Bad"],
+    ]);
+    assert.deepEqual(result.supportedMaps.map(map => map.name), ["Erdgeschoss", "Obergeschoss"]);
+    assert.ok(result.supportedAreas.every(area => area.areaInfo.locationInfo.floorNumber === null));
+    assert.equal(areas[0].name, "Wohnzimmer");
+});
+
+test("keeps Matter map and room names unique and within byte limits", () => {
+    const longName = "Ä".repeat(80);
+    const result = getMatterAreasAndMaps([
+        { areaId: 1, mapId: 0, name: longName },
+        { areaId: 2, mapId: 0, name: longName },
+        { areaId: 3, mapId: 1, name: "Bad" },
+    ], [{ mapId: 0, name: "Haus" }, { mapId: 1, name: "Haus" }]);
+    const roomNames = result.supportedAreas.map(area => area.areaInfo.locationInfo.locationName);
+    assert.equal(new Set(roomNames).size, 3);
+    assert.ok(roomNames.every(name => Buffer.byteLength(name, "utf8") <= 64));
+    assert.deepEqual(result.supportedMaps.map(map => map.name), ["Haus", "Haus 2"]);
+    assert.throws(() => getMatterAreasAndMaps([{ areaId: 1, mapId: 9, name: "Bad" }], []), /unknown map/);
+});
+
+test("sorts rooms without adding a fake floor when there is only one map", () => {
+    const result = getMatterAreasAndMaps([
+        { areaId: 2, mapId: 0, name: "Küche" },
+        { areaId: 1, mapId: 0, name: "Bad" },
+    ], [{ mapId: 0, name: "Map" }]);
+    assert.deepEqual(result.supportedAreas.map(area => area.areaInfo.locationInfo.locationName), ["Bad", "Küche"]);
 });
