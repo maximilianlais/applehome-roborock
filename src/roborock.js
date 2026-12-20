@@ -49,6 +49,10 @@ export function getOperationalState(status = {}) {
         return STATE.SEEKING_CHARGER;
     }
     if (state === 8) {
+        const chargeState = getBatteryAttributes(status).batChargeState;
+        if (chargeState === 2 || chargeState === 3) {
+            return STATE.DOCKED;
+        }
         return STATE.CHARGING;
     }
     if (state === 100) {

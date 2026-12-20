@@ -52,6 +52,19 @@ test("respects an explicit not-charging status while docked", () => {
     assert.equal(getBatteryAttributes({ state: 100, battery: 100, charge_status: 0 }).batChargeState, 3);
 });
 
+test("keeps the operational state consistent with the reported battery state", () => {
+    const full = { state: 8, battery: 100, charge_status: 1 };
+    const notCharging = { state: 8, battery: 75, charge_status: 0 };
+    const charging = { state: 8, battery: 75, charge_status: 1 };
+
+    assert.equal(getBatteryAttributes(full).batChargeState, 2);
+    assert.equal(getOperationalState(full), MatterOperationalState.DOCKED);
+    assert.equal(getBatteryAttributes(notCharging).batChargeState, 3);
+    assert.equal(getOperationalState(notCharging), MatterOperationalState.DOCKED);
+    assert.equal(getOperationalState(charging), MatterOperationalState.CHARGING);
+    assert.equal(getOperationalState({ ...full, error_code: 7 }), MatterOperationalState.ERROR);
+});
+
 test("exposes Roborock cleaning-mode payloads", () => {
     assert.equal(getModeCommand(3), '{"fan_power":101,"water_box_mode":200,"mop_mode":300}');
     assert.equal(getModeCommand(6), '{"fan_power":104,"water_box_mode":200,"mop_mode":300}');
