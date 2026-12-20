@@ -20,6 +20,7 @@ import {
     RoborockOperationalStateServer,
     RoborockRunModeServer,
 } from "./rvc-behaviors.js";
+import { RoborockCloudClient } from "./roborock-cloud.js";
 
 const DEFAULT_OPERATIONAL_STATES = [
     RvcOperationalState.OperationalState.Stopped,
@@ -77,9 +78,16 @@ export class RoborockMatterBridge {
         this.maps = [];
         this.stopped = false;
         this.statusPrefix = "";
+        this.cloudClient = null;
+        this.cloudDevice = null;
+        this.statusPollTimer = null;
     }
 
     async start() {
+        if (String(this.adapter.config.loginMethod || "cloud") === "cloud") {
+            await this.startDirect();
+            return;
+        }
         const sourceInstance = String(this.adapter.config.sourceInstance || "roborock.0").trim();
         const deviceId = String(this.adapter.config.deviceId || "").trim();
         if (!/^[\w-]+\.\d+$/.test(sourceInstance) || !/^[\w-]+$/.test(deviceId)) {
@@ -104,6 +112,62 @@ export class RoborockMatterBridge {
             this.adapter.log.error(`Could not start the Matter bridge: ${error?.stack || error}`);
             await this.node?.close().catch(() => undefined);
             this.node = undefined;
+        }
+    }
+
+    async startDirect() {
+        const deviceId = String(this.adapter.config.deviceId || "").trim();
+        if (!/^[\w-]+$/.test(deviceId)) {
+            this.adapter.log.error("Configure a Roborock device DUID.");
+            return;
+        }
+        try {
+            this.cloudClient = new RoborockCloudClient(this.adapter);
+            const devices = await this.cloudClient.login();
+            this.cloudDevice = devices.find(device => device.duid === deviceId);
+            if (!this.cloudDevice) {
+                throw new Error(`Roborock device ${deviceId} was not found in the account.`);
+            }
+            this.status = {};
+            this.areas = (this.cloudClient.homeData?.rooms || []).map(room => ({
+                areaId: Number(room.id),
+                mapId: 0,
+                name: room.name || `Room ${room.id}`,
+                objectId: "",
+                segmentId: Number(room.id),
+            }));
+            this.maps = [{ mapId: 0, name: "Map" }];
+            await this.cloudClient.connectMqtt(async (duid, status) => {
+                if (duid !== deviceId) {
+                    return;
+                }
+                this.status = { ...this.status, ...status };
+                await this.updateMatterState(this.status);
+            });
+            await this.createMatterNode(deviceId);
+            await this.updateMatterState(this.status);
+            await this.node.start();
+            await this.pollDirectStatus();
+            this.statusPollTimer = setInterval(() => void this.pollDirectStatus(), 15_000);
+            this.adapter.log.info(
+                `Direct Roborock login ready for "${this.deviceName(deviceId)}". Pair it with Apple Home using the setup code printed by matter.js.`,
+            );
+        } catch (error) {
+            this.adapter.log.error(`Could not start direct Roborock authentication: ${error?.stack || error}`);
+            await this.cloudClient?.stop().catch(() => undefined);
+            await this.node?.close().catch(() => undefined);
+            this.node = undefined;
+        }
+    }
+
+    async pollDirectStatus() {
+        if (!this.cloudClient || !this.cloudDevice) {
+            return;
+        }
+        try {
+            await this.cloudClient.sendRequest(this.cloudDevice, "get_status", []);
+        } catch (error) {
+            this.adapter.log.warn(`Could not poll Roborock status: ${error}`);
         }
     }
 
@@ -177,7 +241,7 @@ export class RoborockMatterBridge {
                 hardwareVersion: 1,
                 hardwareVersionString: "1",
                 softwareVersion: 1,
-                softwareVersionString: "0.1.0",
+                softwareVersionString: "0.2.0",
                 reachable: true,
             },
         });
@@ -320,6 +384,10 @@ export class RoborockMatterBridge {
     }
 
     async startRoomCleaning(selection) {
+        if (this.cloudClient && this.cloudDevice) {
+            await this.cloudClient.sendRequest(this.cloudDevice, "app_segment_clean", [selection.segmentIds]);
+            return;
+        }
         const currentMap = this.currentMapId();
         if (currentMap !== selection.mapId) {
             const mapState = `${this.deviceRoot}.commands.load_multi_map`;
@@ -368,6 +436,13 @@ export class RoborockMatterBridge {
         if (payload === null) {
             return;
         }
+        if (this.cloudClient && this.cloudDevice) {
+            const command = JSON.parse(payload);
+            await this.cloudClient.sendRequest(this.cloudDevice, "set_custom_mode", [command.fan_power]);
+            await this.cloudClient.sendRequest(this.cloudDevice, "set_water_box_custom_mode", [command.water_box_mode]);
+            await this.cloudClient.sendRequest(this.cloudDevice, "set_mop_mode", [command.mop_mode]);
+            return;
+        }
         await this.adapter.setForeignStateAsync(`${this.deviceRoot}.commands.set_clean_motor_mode`, {
             val: payload,
             ack: false,
@@ -380,6 +455,10 @@ export class RoborockMatterBridge {
     }
 
     async sendCommand(command) {
+        if (this.cloudClient && this.cloudDevice) {
+            await this.cloudClient.sendRequest(this.cloudDevice, command, []);
+            return;
+        }
         const commandId = `${this.deviceRoot}.commands.${command}`;
         const object = await this.adapter.getForeignObjectAsync(commandId);
         if (!object) {
@@ -390,7 +469,12 @@ export class RoborockMatterBridge {
 
     async stop(callback) {
         this.stopped = true;
+        if (this.statusPollTimer) {
+            clearInterval(this.statusPollTimer);
+            this.statusPollTimer = null;
+        }
         try {
+            await this.cloudClient?.stop();
             await this.node?.close();
         } catch (error) {
             this.adapter.log.warn(`Error closing Matter node: ${error}`);

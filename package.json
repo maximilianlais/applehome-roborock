@@ -1,6 +1,6 @@
 {
   "name": "iobroker.applehome-roborock",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Standalone Matter bridge for Roborock robot vacuums in Apple Home",
   "main": "main.js",
   "scripts": {
@@ -25,7 +25,9 @@
   },
   "dependencies": {
     "@iobroker/adapter-core": "^3.4.3",
-    "@matter/main": "^0.18.2"
+    "@matter/main": "^0.18.2",
+    "axios": "^1.20.0",
+    "mqtt": "^5.16.0"
   },
   "files": ["admin/", "io-package.json", "LICENSE", "main.js", "src/"]
 }

@@ -1,0 +1,292 @@
+import * as crypto from "node:crypto";
+import axios from "axios";
+import mqtt from "mqtt";
+
+const REGION_CONFIG = {
+    eu: { apiBaseUrl: "https://euiot.roborock.com", loginCountry: "DE", loginCountryCode: "49" },
+    us: { apiBaseUrl: "https://usiot.roborock.com", loginCountry: "US", loginCountryCode: "1" },
+    cn: { apiBaseUrl: "https://cniot.roborock.com", loginCountry: "CN", loginCountryCode: "86" },
+    asia: { apiBaseUrl: "https://api.roborock.com", loginCountry: "SG", loginCountryCode: "65" },
+};
+
+const SALT = "TXdfu$jyZ#TZHsg4";
+
+function md5hex(value) {
+    return crypto.createHash("md5").update(value).digest("hex");
+}
+
+function md5bin(value) {
+    return crypto.createHash("md5").update(value).digest();
+}
+
+function encodeTimestampForCrypto(timestamp) {
+    const hex = timestamp.toString(16).padStart(8, "0").split("");
+    return [5, 6, 3, 7, 1, 2, 0, 4].map(index => hex[index]).join("");
+}
+
+function encryptV1(payload, localKey, timestamp) {
+    const key = md5bin(encodeTimestampForCrypto(timestamp) + localKey + SALT);
+    const cipher = crypto.createCipheriv("aes-128-ecb", key, null);
+    return Buffer.concat([cipher.update(Buffer.isBuffer(payload) ? payload : Buffer.from(payload)), cipher.final()]);
+}
+
+function decryptV1(payload, localKey, timestamp) {
+    const key = md5bin(encodeTimestampForCrypto(timestamp) + localKey + SALT);
+    const decipher = crypto.createDecipheriv("aes-128-ecb", key, null);
+    return Buffer.concat([decipher.update(payload), decipher.final()]);
+}
+
+function appendCrc(buffer) {
+    const crc = requireCrc32(buffer.subarray(0, buffer.length - 4));
+    buffer.writeUInt32BE(crc, buffer.length - 4);
+    return buffer;
+}
+
+function requireCrc32(buffer) {
+    let crc = 0xffffffff;
+    for (const byte of buffer) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit++) {
+            crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+        }
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+export class RoborockCloudClient {
+    constructor(adapter) {
+        this.adapter = adapter;
+        this.userData = null;
+        this.realApi = null;
+        this.homeData = null;
+        this.mqttClient = null;
+        this.mqttUser = "";
+        this.connected = false;
+        this.messageId = 300;
+        this.devices = [];
+        this.loginApi = null;
+        this.pollTimer = null;
+        this.stopRequested = false;
+    }
+
+    async login() {
+        const username = String(this.adapter.config.username || "").trim();
+        const password = String(this.adapter.config.password || "");
+        const region = String(this.adapter.config.region || "eu").trim().toLowerCase();
+        const regionConfig = REGION_CONFIG[region] || REGION_CONFIG.eu;
+        if (!username || !password) {
+            throw new Error("Configure Roborock email and password.");
+        }
+
+        const loginApi = axios.create({
+            baseURL: regionConfig.apiBaseUrl,
+            headers: {
+                header_clientid: crypto.createHash("md5").update(username).update("applehome-roborock").digest("base64"),
+                header_appversion: "4.57.02",
+                header_clientlang: "de",
+                header_phonemodel: "Pixel 9 Pro XL",
+                header_phonesystem: "Android",
+            },
+        });
+
+        const nonce = crypto.randomBytes(12).toString("base64").substring(0, 16).replace(/\+/g, "X").replace(/\//g, "Y");
+        const signResponse = await loginApi.post(`api/v3/key/sign?s=${nonce}`);
+        const k = signResponse.data?.data?.k;
+        if (!k) {
+            throw new Error("Roborock login signing failed.");
+        }
+
+        const derivedKey = k.slice(4) + k.slice(0, 4);
+        const cipher = crypto.createCipheriv("aes-128-ecb", Buffer.from(derivedKey, "utf8"), null);
+        const encryptedPassword = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]).toString("base64");
+
+        const params = new URLSearchParams({
+            email: username,
+            password: encryptedPassword,
+            majorVersion: "14",
+            minorVersion: "0",
+        });
+        const loginResponse = await loginApi.post("api/v4/auth/email/login/pwd", params.toString(), {
+            headers: { "x-mercy-k": k, "x-mercy-ks": nonce },
+        });
+        if (loginResponse.data?.code !== 200 || !loginResponse.data?.data?.token || !loginResponse.data?.data?.rriot) {
+            throw new Error(`Roborock login failed: ${loginResponse.data?.msg || "unknown error"}`);
+        }
+
+        this.loginApi = loginApi;
+        this.userData = loginResponse.data.data;
+        await this.initializeRealApi(loginApi);
+        await this.loadHomeData();
+        this.devices = [...(this.homeData?.devices || []), ...(this.homeData?.receivedDevices || [])];
+        return this.devices;
+    }
+
+    async initializeRealApi(loginApi) {
+        const rriot = this.userData.rriot;
+        this.realApi = axios.create({
+            baseURL: rriot.r.a,
+            headers: {
+                "x-iotsdk-version": "1.0.1",
+                "x-app-name": "com.roborock.smart",
+                "x-app-version-code": "100834",
+                "x-app-version-name": "4.57.02",
+                "x-uid": rriot.u,
+                "User-Agent": "UA=RRSDKAndroid/1.0.1",
+            },
+        });
+        this.realApi.interceptors.request.use(config => {
+            const timestamp = Math.floor(Date.now() / 1000);
+            const nonce = crypto.randomBytes(6).toString("base64").substring(0, 6).replace(/[+/]/g, value => value === "+" ? "X" : "Y");
+            const url = new URL(config.url || "/", config.baseURL || "http://dummy");
+            const urlPath = url.pathname + url.search;
+            const prestr = [rriot.u, rriot.s, nonce, timestamp, md5hex(urlPath), "", ""].join(":");
+            const mac = crypto.createHmac("sha256", rriot.h).update(prestr).digest("base64");
+            config.headers.Authorization = `Hawk id="${rriot.u}", s="${rriot.s}", ts="${timestamp}", nonce="${nonce}", mac="${mac}"`;
+            return config;
+        });
+    }
+
+    async loadHomeData() {
+        const homeResponse = await this.loginApi.get("api/v1/getHomeDetail");
+        const rrHomeId = homeResponse.data?.data?.rrHomeId;
+        if (!rrHomeId) {
+            throw new Error("Could not determine the Roborock home.");
+        }
+        const response = await this.realApi.get(`v3/user/homes/${rrHomeId}`);
+        if (!response.data?.success || !response.data?.result) {
+            throw new Error("Could not load Roborock home devices.");
+        }
+        this.homeData = response.data.result;
+    }
+
+    async connectMqtt(onStatus) {
+        const rriot = this.userData.rriot;
+        this.mqttUser = md5hex(`${rriot.u}:${rriot.k}`).substring(2, 10);
+        const mqttPassword = md5hex(`${rriot.s}:${rriot.k}`).substring(16);
+        this.mqttClient = mqtt.connect(rriot.r.m, {
+            clientId: this.mqttUser,
+            username: this.mqttUser,
+            password: mqttPassword,
+            keepalive: 30,
+            reconnectPeriod: 60000,
+            clean: true,
+        });
+
+        await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error("Roborock MQTT connection timed out.")), 10000);
+            this.mqttClient.once("connect", () => {
+                clearTimeout(timeout);
+                this.connected = true;
+                const topic = `rr/m/o/${rriot.u}/${this.mqttUser}/#`;
+                this.mqttClient.subscribe(topic, error => {
+                    if (error) {
+                        reject(error);
+                    } else {
+                        resolve();
+                    }
+                });
+            });
+            this.mqttClient.once("error", error => {
+                clearTimeout(timeout);
+                reject(error);
+            });
+        });
+
+        this.mqttClient.on("close", () => { this.connected = false; });
+        this.mqttClient.on("reconnect", () => { this.connected = false; });
+        this.mqttClient.on("connect", () => { this.connected = true; });
+        this.mqttClient.on("message", (_topic, message) => this.handleMqttMessage(message, onStatus));
+    }
+
+    handleMqttMessage(message, onStatus) {
+        let offset = 0;
+        while (offset + 23 <= message.length) {
+            const version = message.toString("latin1", offset, offset + 3);
+            if (version !== "1.0") {
+                offset += 23;
+                continue;
+            }
+            const seq = message.readUInt32BE(offset + 3);
+            const timestamp = message.readUInt32BE(offset + 11);
+            const protocol = message.readUInt16BE(offset + 15);
+            const payloadLength = message.readUInt16BE(offset + 17);
+            const frameLength = 23 + payloadLength;
+            if (offset + frameLength > message.length) {
+                break;
+            }
+            const frame = message.subarray(offset, offset + frameLength);
+            const expectedCrc = frame.readUInt32BE(frame.length - 4);
+            if (requireCrc32(frame.subarray(0, frame.length - 4)) !== expectedCrc) {
+                offset += frameLength;
+                continue;
+            }
+            const encrypted = frame.subarray(19, frame.length - 4);
+            for (const device of this.devices) {
+                if (!device.localKey) {
+                    continue;
+                }
+                try {
+                    const payload = JSON.parse(decryptV1(encrypted, device.localKey, timestamp).toString("utf8"));
+                    const result = payload.dps?.[102];
+                    if (result) {
+                        const parsed = typeof result === "string" ? JSON.parse(result) : result;
+                        if (Array.isArray(parsed?.result)) {
+                            onStatus(device.duid, parsed.result[0] || {});
+                        } else if (parsed?.result) {
+                            onStatus(device.duid, parsed.result);
+                        }
+                        return;
+                    }
+                } catch {
+                    // Try the next device local key.
+                }
+            }
+            offset += frameLength;
+        }
+    }
+
+    buildRequest(device, method, params) {
+        const timestamp = Math.floor(Date.now() / 1000);
+        const messageId = ++this.messageId;
+        const inner = JSON.stringify({ id: messageId, method, params });
+        const payload = JSON.stringify({ dps: { 101: inner }, t: timestamp });
+        const encrypted = encryptV1(payload, device.localKey, timestamp);
+        const random = crypto.randomInt(1000, 999999);
+        const seq = this.messageId;
+        const buffer = Buffer.alloc(19 + encrypted.length + 4);
+        buffer.write("1.0", 0, "latin1");
+        buffer.writeUInt32BE(seq, 3);
+        buffer.writeUInt32BE(random, 7);
+        buffer.writeUInt32BE(timestamp, 11);
+        buffer.writeUInt16BE(101, 15);
+        buffer.writeUInt16BE(encrypted.length, 17);
+        encrypted.copy(buffer, 19);
+        return appendCrc(buffer);
+    }
+
+    async sendRequest(device, method, params) {
+        if (!this.connected || !this.mqttClient) {
+            throw new Error("Roborock MQTT connection is unavailable.");
+        }
+        const rriot = this.userData.rriot;
+        const topic = `rr/m/i/${rriot.u}/${this.mqttUser}/${device.duid}`;
+        await new Promise((resolve, reject) => {
+            this.mqttClient.publish(topic, this.buildRequest(device, method, params), { qos: 1 }, error => error ? reject(error) : resolve());
+        });
+    }
+
+    async stop() {
+        this.stopRequested = true;
+        if (this.pollTimer) {
+            clearInterval(this.pollTimer);
+            this.pollTimer = null;
+        }
+        await new Promise(resolve => {
+            if (!this.mqttClient) {
+                resolve();
+                return;
+            }
+            this.mqttClient.end(false, resolve);
+        });
+    }
+}

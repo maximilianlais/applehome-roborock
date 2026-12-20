@@ -23,6 +23,8 @@ Falls nach der Installation noch keine Instanz vorhanden ist, diese in der ioBro
 
 ### Einrichtung
 
+Für die direkte Roborock-Anmeldung `Roborock authentication` auf `Direct Roborock login (email/password)` setzen und E-Mail, Passwort sowie Region eintragen. Alternativ kann `Existing ioBroker.roborock adapter` gewählt werden; dann sind weiterhin `Roborock adapter instance` und `DUID` erforderlich.
+
 1. In den Adaptereinstellungen die Roborock-Instanz (zum Beispiel `roborock.0`) und die DUID des Saugroboters aus `Devices.<DUID>` eintragen.
 2. Den Matter-Port `5540` beibehalten, sofern er auf diesem Host nicht bereits verwendet wird. Bei Bedarf einen festen Setup-Passcode und Discriminator setzen, um die Einrichtung nach einem Neustart zu wiederholen.
 3. Den Adapter starten und das Matter-Gerät mit dem von matter.js ausgegebenen Setup-Code zu Apple Home hinzufügen.
@@ -60,6 +62,8 @@ Replace `raspberrypi` with your host name if needed. The additional `applehome-r
 If no instance exists after installation, add one in the ioBroker Admin interface.
 
 ### Setup
+
+For direct Roborock authentication, set `Roborock authentication` to `Direct Roborock login (email/password)` and enter the account email, password and region. Alternatively, select `Existing ioBroker.roborock adapter`; then the `Roborock adapter instance` and DUID settings are used.
 
 1. In the adapter settings, enter the Roborock instance (for example `roborock.0`) and the vacuum's DUID from `Devices.<DUID>`.
 2. Keep the Matter port at `5540` unless it is already used on this host. Set a fixed setup passcode and discriminator if needed to commission the device again after a restart.
