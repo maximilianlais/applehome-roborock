@@ -166,7 +166,7 @@ function directMapBridge() {
     let restoreState = "";
     const bridge = new RoborockMatterBridge({
         config: {},
-        log: { warn() {} },
+        log: { warn() {}, info() {} },
         getStateAsync: async () => ({ val: restoreState }),
         setStateAsync: async (_id, state) => { restoreState = state.val; },
     });
@@ -214,16 +214,31 @@ test("never switches maps or publishes guessed rooms while the robot is busy", a
     assert.ok(!calls.some(([method]) => method === "load_multi_map" || method === "app_segment_clean"));
 });
 
-test("restores the original map and leaves room selection empty if mapping fails", async () => {
+test("restores the original map and keeps available rooms if another map fails at startup", async () => {
     const { bridge, activeMap } = directMapBridge();
     const request = bridge.cloudClient.request;
     bridge.cloudClient.request = async (...args) => {
         if (args[1] === "get_room_mapping" && activeMap() === 1) throw new Error("no reply");
         return request(...args);
     };
-    await assert.rejects(bridge.loadDirectAreas(), /no reply/);
+    await bridge.loadDirectAreas();
     assert.equal(activeMap(), 0);
+    assert.deepEqual(bridge.areas.map(area => area.name), ["Küche"]);
+    assert.deepEqual(bridge.maps.map(map => map.mapId), [0]);
+});
+
+test("reports an unavailable room list when every startup map fails", async () => {
+    const { bridge } = directMapBridge();
+    const warnings = [];
+    bridge.adapter.log.warn = message => warnings.push(message);
+    const request = bridge.cloudClient.request;
+    bridge.cloudClient.request = async (...args) => {
+        if (args[1] === "get_room_mapping") throw new Error("no reply");
+        return request(...args);
+    };
+    await bridge.loadDirectAreas();
     assert.deepEqual(bridge.areas, []);
+    assert.match(warnings.at(-1), /No Roborock rooms were loaded/);
 });
 
 test("refreshes other maps while preserving a failed map and restoring the original", async () => {
@@ -253,6 +268,7 @@ test("keeps a known room name when cloud home data omits it", async () => {
 test("rejects cleaning during a refresh and retries missing maps when idle", async () => {
     const { bridge, setState } = directMapBridge();
     bridge.endpoint = {};
+    bridge.adapter.log.info = () => {};
     let release;
     bridge.cloudClient.loadHomeData = () => new Promise(resolve => { release = resolve; });
     let published;
@@ -278,7 +294,7 @@ test("refreshes adapter room objects only while idle and retains rooms on empty 
     };
     const warnings = [];
     const bridge = new RoborockMatterBridge({
-        log: { warn: message => warnings.push(message) },
+        log: { warn: message => warnings.push(message), info() {} },
         getForeignObjectsAsync: async (_pattern, type) => type === "state" ? objects : {},
     });
     bridge.deviceRoot = "roborock.0.Devices.test";

@@ -425,9 +425,14 @@ export class RoborockMatterBridge {
     }
 
     async loadDirectAreas() {
-        const { maps, areas } = await this.fetchDirectAreas();
+        const { maps, areas } = await this.fetchDirectAreas({ allowPartial: true });
         this.maps = maps;
         this.areas = areas;
+        if (areas.length) {
+            this.adapter.log.info(`Loaded ${areas.length} Roborock room(s) on ${maps.length} map(s).`);
+        } else {
+            this.adapter.log.warn("No Roborock rooms were loaded; the adapter will retry while the robot is idle.");
+        }
     }
 
     deviceName(deviceId) {
@@ -528,7 +533,14 @@ export class RoborockMatterBridge {
             }
         }
         if (!this.stopped) {
+            const previousCount = this.areas.length;
+            const previousMapCount = this.maps.length;
             await this.publishAreas(result);
+            if (!result.areas.length) {
+                this.adapter.log.warn("No Roborock rooms are available after the map refresh.");
+            } else if (result.areas.length !== previousCount || result.maps.length !== previousMapCount) {
+                this.adapter.log.info(`Updated Roborock rooms: ${result.areas.length} room(s) on ${result.maps.length} map(s).`);
+            }
         }
     }
 
