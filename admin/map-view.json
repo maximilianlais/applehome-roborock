@@ -2,6 +2,7 @@
   "manifestVersion": 1,
   "tag": "applehome-roborock-map",
   "name": { "en": "Roborock map", "de": "Roborock-Karte" },
+  "icon": "Screenshot.png",
   "module": "map-view.js",
   "settings": {
     "type": "panel",
