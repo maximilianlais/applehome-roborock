@@ -34,6 +34,8 @@ const MAP_RESTORE_DELAY = 60_000;
 const START_DISPLAY_TIMEOUT = 120_000;
 const START_DOCK_GRACE = 60_000;
 const LIVE_MAP_INTERVAL = 30_000;
+const LIVE_MAP_RETRY_LIMIT = 3;
+const LIVE_MAP_RETRY_DELAY = 1_000;
 const IDLE_ROBOT_STATES = [3, 8, 100];
 
 export function matterSoftwareVersion(version) {
@@ -366,11 +368,27 @@ export class RoborockMatterBridge {
         const epoch = this.liveMapEpoch;
         const run = async () => {
             try {
-                const data = await this.cloudClient.request(this.cloudDevice, "get_map_v1", [], 10_000, { map: true });
-                const map = parseRoborockMap(data);
-                if (this.stopped || epoch !== this.liveMapEpoch || mapNumber !== this.activeMapNumber()) {
-                    throw new Error("The active map changed while the map was being received.");
+                const assertCurrentMap = () => {
+                    if (this.stopped || epoch !== this.liveMapEpoch || mapNumber !== this.activeMapNumber()) {
+                        throw new Error("The active map changed while the map was being received.");
+                    }
+                    if (this.mapRefreshPromise || this.cleaningCommandRunning) {
+                        throw new Error("The robot is switching maps or starting a cleaning job.");
+                    }
+                };
+                let data;
+                for (let attempt = 1; attempt <= LIVE_MAP_RETRY_LIMIT; attempt++) {
+                    assertCurrentMap();
+                    data = await this.cloudClient.request(this.cloudDevice, "get_map_v1", [], 10_000, { map: true });
+                    assertCurrentMap();
+                    const retry = data === "retry" || Array.isArray(data) && data.length === 1 && data[0] === "retry";
+                    if (!retry) break;
+                    if (attempt === LIVE_MAP_RETRY_LIMIT) {
+                        throw new Error("Roborock requested a map retry three times. Check the robot's network connection and try again.");
+                    }
+                    await new Promise(resolve => setTimeout(resolve, LIVE_MAP_RETRY_DELAY));
                 }
+                const map = parseRoborockMap(data);
                 this.liveMap = { map, mapNumber, receivedAt: Date.now() };
                 this.liveMapError = null;
                 this.liveMapFailures = 0;

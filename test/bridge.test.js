@@ -914,6 +914,69 @@ test("starts a real Matter endpoint with optional operational states disabled", 
     }
 });
 
+function singleRoomMap() {
+    const map = Buffer.alloc(65);
+    map.write("rr");
+    map.writeUInt16LE(20, 2);
+    map.writeUInt32LE(map.length, 4);
+    map.writeUInt16LE(2, 20);
+    map.writeUInt16LE(28, 22);
+    map.writeUInt32LE(1, 24);
+    map.writeInt32LE(1, 40);
+    map.writeInt32LE(1, 44);
+    map[48] = (16 << 3) | 7;
+    map.writeUInt16LE(8, 49);
+    map.writeUInt16LE(8, 51);
+    map.writeUInt32LE(8, 53);
+    return map;
+}
+
+test("retries a transient map response and then uses the returned map", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    bridge.status = { state: 5, map_status: 0 };
+    bridge.cloudDevice = { duid: "test" };
+    let attempts = 0;
+    bridge.cloudClient = { request: async () => ++attempts === 1 ? ["retry"] : singleRoomMap() };
+    const map = await bridge.fetchLiveMap();
+    assert.equal(attempts, 2);
+    assert.equal(map.robot.segmentId, 16);
+});
+
+test("limits map retry responses and gives an actionable error", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    bridge.status = { state: 5, map_status: 0 };
+    bridge.cloudDevice = { duid: "test" };
+    let attempts = 0;
+    bridge.cloudClient = { request: async () => { attempts++; return ["retry"]; } };
+    await assert.rejects(bridge.fetchLiveMap(), /retry three times.*network connection/);
+    assert.equal(attempts, 3);
+    assert.match(bridge.getLiveMapStatus(), /retry three times/);
+});
+
+test("stops map retries when the active map changes", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    bridge.status = { state: 5, map_status: 0 };
+    bridge.cloudDevice = { duid: "test" };
+    let attempts = 0;
+    bridge.cloudClient = { request: async () => {
+        attempts++;
+        bridge.status.map_status = 4;
+        return ["retry"];
+    } };
+    await assert.rejects(bridge.fetchLiveMap(), /active map changed/);
+    assert.equal(attempts, 1);
+});
+
+test("does not retry unrelated invalid map responses", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    bridge.status = { state: 5, map_status: 0 };
+    bridge.cloudDevice = { duid: "test" };
+    let attempts = 0;
+    bridge.cloudClient = { request: async () => { attempts++; return ["not-a-map"]; } };
+    await assert.rejects(bridge.fetchLiveMap(), /Invalid Roborock map header/);
+    assert.equal(attempts, 1);
+});
+
 test("publishes only the live robot segment on the current map", async () => {
     const environment = new Environment("live-map-test");
     const crypto = MockCrypto(6);
@@ -929,19 +992,7 @@ test("publishes only the live robot segment on the current map", async () => {
         config: { passcode: 20202021, discriminator: 3840 },
         log: { warn() {} },
     });
-    const map = Buffer.alloc(65);
-    map.write("rr");
-    map.writeUInt16LE(20, 2);
-    map.writeUInt32LE(map.length, 4);
-    map.writeUInt16LE(2, 20);
-    map.writeUInt16LE(28, 22);
-    map.writeUInt32LE(1, 24);
-    map.writeInt32LE(1, 40);
-    map.writeInt32LE(1, 44);
-    map[48] = (16 << 3) | 7;
-    map.writeUInt16LE(8, 49);
-    map.writeUInt16LE(8, 51);
-    map.writeUInt32LE(8, 53);
+    const map = singleRoomMap();
     try {
         bridge.status = { state: 5, map_status: 0 };
         await bridge.createMatterNode("test");
