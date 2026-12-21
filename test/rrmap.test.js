@@ -39,6 +39,20 @@ test("does not invent a segment on unassigned or out-of-bounds pixels", () => {
     assert.equal(parseRoborockMap(mapFixture(135, 5025)).robot.segmentId, 16);
 });
 
+test("accepts a checksum block whose data follows the declared map length", () => {
+    const body = mapFixture(135);
+    const footer = Buffer.alloc(28);
+    footer.writeUInt16LE(1024, 0);
+    footer.writeUInt16LE(8, 2);
+    footer.writeUInt32LE(20, 4);
+    const map = Buffer.concat([body, footer]);
+    map.writeUInt32LE(body.length + 8, 4);
+    assert.equal(parseRoborockMap(map).robot.segmentId, 16);
+    assert.throws(() => parseRoborockMap(map.subarray(0, -1)), /Invalid Roborock map block/);
+    map.writeUInt16LE(1025, body.length);
+    assert.throws(() => parseRoborockMap(map), /Invalid Roborock map block/);
+});
+
 test("rejects malformed or oversized maps", () => {
     assert.throws(() => parseRoborockMap(Buffer.from("rr")), /header/);
     const invalid = mapFixture(135);

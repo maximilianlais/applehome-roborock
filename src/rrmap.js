@@ -20,7 +20,10 @@ export function parseRoborockMap(buffer) {
         const length = buffer.readUInt32LE(offset + 4);
         const data = offset + header;
         const next = data + length;
-        if (header < 8 || next > end) throw new Error("Invalid Roborock map block.");
+        const trailingChecksum = type === 1024 && data === end && length === 20;
+        if (header < 8 || next > buffer.length || (next > end && !trailingChecksum)) {
+            throw new Error(`Invalid Roborock map block (offset=${offset}, type=${type}, header=${header}, length=${length}, declared=${end}, received=${buffer.length}).`);
+        }
         if (type === 2 && header >= 28) {
             const top = buffer.readInt32LE(data - 16);
             const left = buffer.readInt32LE(data - 12);
