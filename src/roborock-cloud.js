@@ -53,15 +53,25 @@ const STATUS_DPS_FIELDS = Object.freeze({
     133: "charge_status",
 });
 
+function getRpcReply(dps) {
+    const raw = dps?.[102];
+    if (raw !== undefined && raw !== null) {
+        return typeof raw === "string" ? JSON.parse(raw) : raw;
+    }
+    if (dps && Object.hasOwn(dps, "id") && (Object.hasOwn(dps, "result") || Object.hasOwn(dps, "error"))) {
+        return dps;
+    }
+    return null;
+}
+
 export function getStatusFromPayload(payload) {
     const dps = payload?.dps;
     if (!dps || typeof dps !== "object") {
         return null;
     }
     const status = {};
-    const rawResult = dps[102];
-    if (rawResult) {
-        const reply = typeof rawResult === "string" ? JSON.parse(rawResult) : rawResult;
+    const reply = getRpcReply(dps);
+    if (reply) {
         const result = Array.isArray(reply?.result) ? reply.result[0] : reply?.result;
         if (result && typeof result === "object" && !Array.isArray(result) &&
             Object.values(STATUS_DPS_FIELDS).some(key => Object.hasOwn(result, key))) {
@@ -133,6 +143,7 @@ export class RoborockCloudClient {
         this.devices = [];
         this.statusQueue = Promise.resolve();
         this.pendingRequests = new Map();
+        this.mqttMessagesReceived = 0;
         this.loginApi = null;
         this.pollTimer = null;
         this.stopRequested = false;
@@ -395,6 +406,7 @@ export class RoborockCloudClient {
     }
 
     handleMqttMessage(message, onStatus) {
+        this.mqttMessagesReceived++;
         let offset = 0;
         while (offset + 23 <= message.length) {
             const version = message.toString("latin1", offset, offset + 3);
@@ -430,6 +442,9 @@ export class RoborockCloudClient {
                 }
                 let status;
                 try {
+                    for (const pending of this.pendingRequests.values()) {
+                        if (pending.duid === device.duid) pending.decodedMessages++;
+                    }
                     this.handleReply(device.duid, payload);
                     status = getStatusFromPayload(payload);
                 } catch {
@@ -457,16 +472,14 @@ export class RoborockCloudClient {
     }
 
     handleReply(duid, payload) {
-        const raw = payload?.dps?.[102];
-        if (!raw) {
-            return;
-        }
-        const reply = typeof raw === "string" ? JSON.parse(raw) : raw;
-        const pending = this.pendingRequests.get(reply?.id);
+        const reply = getRpcReply(payload?.dps);
+        const rawId = reply?.id;
+        const id = typeof rawId === "string" && /^(0|[1-9]\d*)$/.test(rawId) ? Number(rawId) : rawId;
+        const pending = this.pendingRequests.get(id);
         if (!pending || pending.duid !== duid) {
             return;
         }
-        this.pendingRequests.delete(reply.id);
+        this.pendingRequests.delete(id);
         clearTimeout(pending.timer);
         if (reply.error) {
             pending.reject(new Error(`Roborock ${pending.method} returned an error.`));
@@ -515,11 +528,13 @@ export class RoborockCloudClient {
         const id = this.messageId;
         const topic = `rr/m/i/${this.userData.rriot.u}/${this.mqttUser}/${device.duid}`;
         return new Promise((resolve, reject) => {
+            const initialMessages = this.mqttMessagesReceived;
             const timer = setTimeout(() => {
+                const pending = this.pendingRequests.get(id);
                 this.pendingRequests.delete(id);
-                reject(new Error(`Roborock ${method} timed out.`));
+                reject(new Error(`Roborock ${method} timed out. Received ${this.mqttMessagesReceived - initialMessages} MQTT message(s), ${pending?.decodedMessages ?? 0} decoded for this device while waiting.`));
             }, timeoutMs);
-            this.pendingRequests.set(id, { duid: device.duid, method, timer, resolve, reject });
+            this.pendingRequests.set(id, { duid: device.duid, method, timer, resolve, reject, decodedMessages: 0 });
             const onPublish = error => {
                 if (error && this.pendingRequests.has(id)) {
                     clearTimeout(timer);

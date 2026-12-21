@@ -44,6 +44,7 @@ Die Räume werden in der Reihenfolge der verfügbaren Raumdaten bereitgestellt u
 Karten und Räume werden alle fünf Minuten bei ruhendem Roboter aktualisiert und an Matter weitergegeben. Bei direkter Anmeldung lädt der Adapter dazu Karten gegebenenfalls vorübergehend auf den Roboter und stellt die ursprüngliche Karte anschließend wieder her. Währenddessen werden Reinigungsstarts und Fortsetzen abgelehnt. Ist die Wiederherstellung nicht möglich, bleibt die Reinigung gesperrt, bis sie bei einem späteren Versuch gelingt; der ausstehende Kartenstand wird auch über einen Adapterneustart gespeichert. Bei einzelnen Abruffehlern bleiben bereits bekannte Räume erhalten. Nach einem Neustart werden die Raumzuordnungen erneut eingelesen; ein dauerhafter Raum-Cache besteht noch nicht. Apple Home kann Änderungen zeitverzögert anzeigen.
 
 Wenn die Raumliste leer bleibt, zeigt das ioBroker-Protokoll Fehler beim Raumabruf und bei direkter Anmeldung die Anzahl geladener Räume und Karten. Bei einem Fehler einer einzelnen Karte werden die erfolgreich gelesenen Karten trotzdem bereitgestellt, sofern der ursprüngliche Kartenstand sicher wiederhergestellt werden konnte.
+Bei einem Zeitlimit einer bestätigten Roborock-Abfrage nennt das Protokoll zusätzlich die währenddessen eingegangenen MQTT-Nachrichten und die für das Gerät lesbaren Nachrichten; deren Inhalte werden dabei nicht protokolliert.
 
 Status- und Fehlercodes werden in Matter-Zustände übersetzt; unbekannte Roborock-Zustände werden als gestoppt gemeldet. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung.
 
@@ -96,6 +97,7 @@ Rooms are published in the order of the available room data and labelled with th
 Maps and rooms are refreshed every five minutes while the robot is idle and published to Matter. With direct login the adapter may temporarily load maps on the robot and then restores the original map. Cleaning starts and resumes are rejected during this process. If restoration fails, cleaning remains blocked until a later retry succeeds; the pending original map is also stored across adapter restarts. Previously known rooms are retained when individual requests fail. Room mappings are fetched again after restart; there is no persistent room cache yet. Apple Home may display changes with a delay.
 
 If the room list remains empty, the ioBroker log reports room-fetch errors and, with direct login, how many rooms and maps were loaded. If one map fails, successfully loaded maps are still published provided the original map was safely restored.
+When a confirmed Roborock request times out, the log also reports the MQTT messages received while waiting and those decoded for the device; their contents are not logged.
 
 Status and error codes are translated to Matter states; unknown Roborock states are reported as stopped. S7 MaxV cleaning modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
 

@@ -21,6 +21,20 @@ test("correlates robot replies with the requesting device and request ID", async
     assert.equal(client.pendingRequests.size, 0);
 });
 
+test("accepts direct DPS replies with numeric or decimal-string request IDs", async () => {
+    const client = new RoborockCloudClient({});
+    client.connected = true;
+    client.userData = { rriot: { u: "user" } };
+    client.mqttClient = { publish(_topic, _packet, _options, callback) { callback(); } };
+    const request = client.request({ duid: "one", localKey: "test-key" }, "get_status", []);
+    const id = client.messageId;
+    client.handleReply("other", { dps: { id: String(id), result: [{ state: 8 }] } });
+    client.handleReply("one", { dps: { id: String(id), result: [{ state: 100, map_status: 0 }] } });
+    assert.deepEqual(await request, [{ state: 100, map_status: 0 }]);
+    assert.deepEqual(getStatusFromPayload({ dps: { id, result: [{ state: 100, battery: 100 }] } }),
+        { state: 100, battery: 100 });
+});
+
 test("rejects robot errors and times out unanswered requests", async () => {
     const client = new RoborockCloudClient({});
     client.connected = true;
@@ -29,7 +43,8 @@ test("rejects robot errors and times out unanswered requests", async () => {
     const rejected = client.request({ duid: "one", localKey: "test-key" }, "load_multi_map", [1]);
     client.handleReply("one", { dps: { 102: JSON.stringify({ id: client.messageId, error: { code: -1 } }) } });
     await assert.rejects(rejected, /returned an error/);
-    await assert.rejects(client.request({ duid: "one", localKey: "test-key" }, "get_status", [], 5), /timed out/);
+    await assert.rejects(client.request({ duid: "one", localKey: "test-key" }, "get_status", [], 5),
+        /timed out\. Received 0 MQTT message\(s\), 0 decoded for this device/);
     assert.equal(client.pendingRequests.size, 0);
 });
 
@@ -45,6 +60,20 @@ test("cleans up pending requests when publishing fails or the connection closes"
     client.rejectPendingRequests("connection closed");
     await assert.rejects(pending, /connection closed/);
     assert.equal(client.pendingRequests.size, 0);
+});
+
+test("reports MQTT delivery and decoded messages separately on timeout", async () => {
+    const client = new RoborockCloudClient({});
+    const device = { duid: "one", localKey: "test-key" };
+    client.connected = true;
+    client.devices = [device];
+    client.userData = { rriot: { u: "user" } };
+    client.mqttClient = { publish(_topic, _packet, _options, callback) { callback(); } };
+    const unrelatedFrame = client.buildRequest(device, "get_status", []);
+    const pending = client.request(device, "get_status", [], 10);
+    client.handleMqttMessage(Buffer.from([0]), () => {});
+    client.handleMqttMessage(unrelatedFrame, () => {});
+    await assert.rejects(pending, /Received 2 MQTT message\(s\), 1 decoded for this device/);
 });
 
 test("extracts V1 live status fields without confusing suction and charge status", () => {
