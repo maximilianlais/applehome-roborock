@@ -30,6 +30,8 @@ test("maps the S7 MaxV Ultra status, battery and run state to Matter", () => {
 });
 
 test("maps cleaning, pause, return-to-dock and unknown errors", () => {
+    assert.equal(getOperationalState({ state: 1, error_code: 0 }), MatterOperationalState.RUNNING);
+    assert.equal(getRunMode({ state: 1 }), MatterRunMode.CLEANING);
     assert.equal(getOperationalState({ state: 5, error_code: 0 }), MatterOperationalState.RUNNING);
     assert.equal(getRunMode({ state: 5 }), MatterRunMode.CLEANING);
     assert.equal(getOperationalState({ state: 10, error_code: 0 }), MatterOperationalState.PAUSED);

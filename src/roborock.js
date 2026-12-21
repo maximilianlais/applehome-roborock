@@ -23,7 +23,7 @@ const STATE = Object.freeze({
 
 const RUN_MODE_IDLE = 0;
 const RUN_MODE_CLEANING = 1;
-const CLEANING_STATES = new Set([4, 5, 7, 11, 16, 17, 18]);
+const CLEANING_STATES = new Set([1, 4, 5, 7, 11, 16, 17, 18]);
 const RETURNING_STATES = new Set([6, 15, 26]);
 const DOCK_SERVICE_STATES = new Map([
     [22, STATE.EMPTYING_DUST_BIN],
