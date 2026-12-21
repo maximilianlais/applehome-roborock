@@ -5,9 +5,26 @@ function roundEven(value) {
     return value - lower === 0.5 ? lower + (lower % 2 !== 0 ? 1 : 0) : Math.round(value);
 }
 
+function describeUnexpectedMap(value) {
+    if (Buffer.isBuffer(value)) {
+        let format = "unknown";
+        if (value.length >= 2 && value[0] === 0x72 && value[1] === 0x72) format = "rr";
+        else if (value.length >= 2 && value[0] === 0x1f && value[1] === 0x8b) format = "gzip";
+        else if (value.length >= 4 && value[0] === 0x89 && value.toString("ascii", 1, 4) === "PNG") format = "png";
+        else if (value.length && (value[0] === 0x7b || value[0] === 0x5b)) format = "json";
+        return `type=binary, bytes=${value.length}, format=${format}`;
+    }
+    if (Array.isArray(value)) {
+        const types = [...new Set(value.slice(0, 4).map(item => item === null ? "null" : Array.isArray(item) ? "array" : typeof item))];
+        return `type=array, entries=${value.length}, itemTypes=${types.join("|") || "none"}`;
+    }
+    if (typeof value === "string") return `type=string, characters=${value.length}`;
+    return `type=${value === null ? "null" : typeof value}`;
+}
+
 export function parseRoborockMap(buffer) {
     if (!Buffer.isBuffer(buffer) || buffer.length < 20 || buffer.toString("ascii", 0, 2) !== "rr") {
-        throw new Error("Invalid Roborock map header.");
+        throw new Error(`Invalid Roborock map header (${describeUnexpectedMap(buffer)}).`);
     }
     const end = buffer.readUInt32LE(4);
     if (end < 20 || end > buffer.length) throw new Error("Invalid Roborock map length.");

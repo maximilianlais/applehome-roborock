@@ -61,3 +61,12 @@ test("rejects malformed or oversized maps", () => {
     const truncated = mapFixture(135).subarray(0, 60);
     assert.throws(() => parseRoborockMap(truncated), /length/);
 });
+
+test("reports the response shape without logging its contents", () => {
+    assert.throws(() => parseRoborockMap(["private-data"]), error =>
+        /type=array, entries=1, itemTypes=string/.test(error.message) && !error.message.includes("private-data"));
+    assert.throws(() => parseRoborockMap(Buffer.from([0x1f, 0x8b, 1, 2])), /type=binary, bytes=4, format=gzip/);
+    assert.throws(() => parseRoborockMap("private-data"), error =>
+        /type=string, characters=12/.test(error.message) && !error.message.includes("private-data"));
+    assert.throws(() => parseRoborockMap(Buffer.from("rr")), /bytes=2, format=rr/);
+});
