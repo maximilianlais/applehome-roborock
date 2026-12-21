@@ -20,6 +20,7 @@ test("maps the S7 MaxV Ultra status, battery and run state to Matter", () => {
     assert.equal(getCleanModeIndex(status), 6);
     assert.deepEqual(getBatteryAttributes(status), {
         batPercentRemaining: 200,
+        batChargeLevel: 0,
         batChargeState: 2,
         batPresent: true,
         batFunctionalWhileCharging: true,
@@ -90,8 +91,33 @@ test("reports the robot's error state even without a separate error code", () =>
     }
 });
 
-test("respects an explicit not-charging status while docked", () => {
-    assert.equal(getBatteryAttributes({ state: 100, battery: 100, charge_status: 0 }).batChargeState, 3);
+test("treats a fully charged robot as full even when its charge flag is zero", () => {
+    assert.equal(getBatteryAttributes({ state: 100, battery: 100, charge_status: 0 }).batChargeState, 2);
+});
+
+test("reports missing battery data as unknown and estimates charging time", () => {
+    const unknown = getBatteryAttributes({ state: 5, battery: null });
+    assert.equal(unknown.batPresent, false);
+    assert.equal(unknown.batChargeState, 0);
+    assert.equal(unknown.batTimeToFullCharge, null);
+    const charging = getBatteryAttributes({ state: 8, battery: 80, charge_status: 1 });
+    assert.equal(charging.batTimeToFullCharge, 3600);
+    assert.equal(getBatteryAttributes({ state: 5, battery: 10 }).batChargeLevel, 2);
+    assert.equal(getBatteryAttributes({ state: 5, battery: 19 }).batChargeLevel, 1);
+    assert.equal(getBatteryAttributes({ state: 5, battery: 20 }).batChargeLevel, 0);
+});
+
+test("uses a configured full-battery threshold for the docked operational state", () => {
+    assert.equal(getOperationalState({ state: 8, battery: 95 }, null, 95), MatterOperationalState.DOCKED);
+    assert.equal(getOperationalState({ state: 8, battery: 94 }, null, 95), MatterOperationalState.CHARGING);
+});
+
+test("supports the reference project's optional operational state fallbacks", () => {
+    const options = { extendedStates: false, chargingStates: false, faultReporting: false };
+    assert.equal(getOperationalState({ state: 6 }, null, 100, options), MatterOperationalState.STOPPED);
+    assert.equal(getOperationalState({ state: 23 }, null, 100, options), MatterOperationalState.RUNNING);
+    assert.equal(getOperationalState({ state: 8 }, null, 100, options), MatterOperationalState.STOPPED);
+    assert.equal(getOperationalState({ state: 12 }, null, 100, options), MatterOperationalState.STOPPED);
 });
 
 test("uses battery level to distinguish docked and charging as the reference does", () => {

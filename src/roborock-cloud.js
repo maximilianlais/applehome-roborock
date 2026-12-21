@@ -1,4 +1,5 @@
 import * as crypto from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import axios from "axios";
 import mqtt from "mqtt";
 import { logDebug } from "./debug.js";
@@ -144,6 +145,7 @@ export class RoborockCloudClient {
         this.devices = [];
         this.statusQueue = Promise.resolve();
         this.pendingRequests = new Map();
+        this.mapNonce = crypto.randomBytes(16);
         this.mqttMessagesReceived = 0;
         this.loginApi = null;
         this.pollTimer = null;
@@ -403,11 +405,13 @@ export class RoborockCloudClient {
         });
         this.mqttClient.on("reconnect", () => { this.connected = false; });
         this.mqttClient.on("connect", () => { this.connected = true; });
-        this.mqttClient.on("message", (_topic, message) => this.handleMqttMessage(message, onStatus));
+        this.mqttClient.on("message", (topic, message) => this.handleMqttMessage(message, onStatus, topic));
     }
 
-    handleMqttMessage(message, onStatus) {
+    handleMqttMessage(message, onStatus, topic = "") {
         this.mqttMessagesReceived++;
+        const topicDevice = topic.split("/").filter(Boolean).reverse()
+            .find(part => this.devices.some(device => device.duid === part));
         let offset = 0;
         while (offset + 23 <= message.length) {
             const version = message.toString("latin1", offset, offset + 3);
@@ -434,11 +438,24 @@ export class RoborockCloudClient {
                 if (!device.localKey) {
                     continue;
                 }
-                let payload;
+                if (protocol === 301 && topicDevice !== device.duid) {
+                    continue;
+                }
+                let decoded;
                 try {
-                    payload = JSON.parse(decryptV1(encrypted, device.localKey, timestamp).toString("utf8"));
+                    decoded = decryptV1(encrypted, device.localKey, timestamp);
                 } catch {
                     // Try the next device local key.
+                    continue;
+                }
+                if (protocol === 301) {
+                    this.handleMapReply(device.duid, decoded);
+                    break;
+                }
+                let payload;
+                try {
+                    payload = JSON.parse(decoded.toString("utf8"));
+                } catch {
                     continue;
                 }
                 let status;
@@ -484,6 +501,10 @@ export class RoborockCloudClient {
         if (!pending || pending.duid !== duid) {
             return;
         }
+        if (pending.map && !reply.error &&
+            (reply.result === "ok" || Array.isArray(reply.result) && reply.result.length === 1 && reply.result[0] === "ok")) {
+            return;
+        }
         this.pendingRequests.delete(id);
         clearTimeout(pending.timer);
         if (reply.error) {
@@ -500,10 +521,41 @@ export class RoborockCloudClient {
         }
     }
 
-    buildRequest(device, method, params) {
+    handleMapReply(duid, payload) {
+        if (payload.length < 24 || !this.userData?.rriot?.k) return;
+        const endpoint = md5bin(this.userData.rriot.k).subarray(8, 14).toString("base64");
+        const target = payload.subarray(0, 15).toString("utf8").replace(/\0+$/, "");
+        if (!target.startsWith(endpoint)) return;
+        const id = payload.readUInt16LE(16);
+        const pending = this.pendingRequests.get(id);
+        if (!pending || !pending.map || pending.duid !== duid) return;
+        this.pendingRequests.delete(id);
+        clearTimeout(pending.timer);
+        try {
+            const decipher = crypto.createDecipheriv("aes-128-cbc", this.mapNonce, Buffer.alloc(16));
+            const compressed = Buffer.concat([decipher.update(payload.subarray(24)), decipher.final()]);
+            pending.resolve(gunzipSync(compressed, { maxOutputLength: 8 * 1024 * 1024 }));
+        } catch (error) {
+            pending.reject(new Error(`Could not decode Roborock map response: ${error.message}`));
+        }
+    }
+
+    buildRequest(device, method, params, map = false) {
         const timestamp = Math.floor(Date.now() / 1000);
-        const messageId = ++this.messageId;
-        const inner = JSON.stringify({ id: messageId, method, params });
+        let messageId;
+        for (let attempt = 0; attempt < 65535; attempt++) {
+            this.messageId = this.messageId % 65535 + 1;
+            if (!this.pendingRequests.has(this.messageId)) {
+                messageId = this.messageId;
+                break;
+            }
+        }
+        if (messageId === undefined) throw new Error("No Roborock request IDs are available.");
+        const security = map ? {
+            endpoint: md5bin(this.userData.rriot.k).subarray(8, 14).toString("base64"),
+            nonce: this.mapNonce.toString("hex"),
+        } : undefined;
+        const inner = JSON.stringify({ id: messageId, method, params, ...(security ? { security } : {}) });
         const payload = JSON.stringify({ dps: { 101: inner }, t: timestamp });
         const encrypted = encryptV1(payload, device.localKey, timestamp);
         const random = crypto.randomInt(1000, 999999);
@@ -536,11 +588,11 @@ export class RoborockCloudClient {
         }
     }
 
-    async request(device, method, params, timeoutMs = 10000) {
+    async request(device, method, params, timeoutMs = 10000, { map = false } = {}) {
         if (!this.connected || !this.mqttClient) {
             throw new Error("Roborock MQTT connection is unavailable.");
         }
-        const packet = this.buildRequest(device, method, params);
+        const packet = this.buildRequest(device, method, params, map);
         const id = this.messageId;
         const topic = `rr/m/i/${this.userData.rriot.u}/${this.mqttUser}/${device.duid}`;
         this.logDebug("Roborock command sent", { duid: device.duid, method, params, expectsReply: true });
@@ -553,7 +605,7 @@ export class RoborockCloudClient {
                 this.logDebug("Roborock command timed out", { method, error: error.message });
                 reject(error);
             }, timeoutMs);
-            this.pendingRequests.set(id, { duid: device.duid, method, timer, resolve, reject, decodedMessages: 0 });
+            this.pendingRequests.set(id, { duid: device.duid, method, timer, resolve, reject, decodedMessages: 0, map });
             const onPublish = error => {
                 if (error && this.pendingRequests.has(id)) {
                     clearTimeout(timer);

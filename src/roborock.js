@@ -66,11 +66,19 @@ export function getRobotOperationalState(status = {}, previousState = null) {
     return Number.isFinite(chargeStatus) && chargeStatus !== 0 ? STATE.CHARGING : STATE.STOPPED;
 }
 
-export function getOperationalState(status = {}, previousState = null) {
+export function getOperationalState(status = {}, previousState = null, chargedBatteryThreshold = 100, options = {}) {
     const state = getRobotOperationalState(status, previousState);
+    if (state === STATE.ERROR && options.faultReporting === false) return STATE.STOPPED;
+    if (options.extendedStates === false) {
+        if (state === STATE.SEEKING_CHARGER) return STATE.STOPPED;
+        if ([STATE.EMPTYING_DUST_BIN, STATE.CLEANING_MOP, STATE.UPDATING_MAPS].includes(state)) return STATE.RUNNING;
+    }
+    if (options.chargingStates === false && (state === STATE.CHARGING || state === STATE.DOCKED)) return STATE.STOPPED;
     const battery = status.battery == null || status.battery === "" ? NaN : Number(status.battery);
+    const threshold = Number(chargedBatteryThreshold);
+    const full = Number.isFinite(threshold) ? Math.min(100, Math.max(1, Math.round(threshold))) : 100;
     if ((state === STATE.CHARGING || state === STATE.DOCKED) && Number.isFinite(battery)) {
-        return battery >= 100 ? STATE.DOCKED : STATE.CHARGING;
+        return battery >= full ? STATE.DOCKED : STATE.CHARGING;
     }
     return state;
 }
@@ -89,8 +97,9 @@ export function remembersRobotState(status = {}) {
 }
 
 export function getCleanModeIndex(status = {}) {
-    const fan = Number(status.fan_power);
-    const water = Number(status.water_box_mode);
+    const fan = status.fan_power == null || status.fan_power === "" ? NaN : Number(status.fan_power);
+    const rawWater = status.water_box_mode ?? status.water_box_custom_mode;
+    const water = rawWater == null || rawWater === "" ? NaN : Number(rawWater);
     if (fan === 105) {
         return 1;
     }
@@ -109,9 +118,11 @@ export function getBatteryAttributes(status = {}) {
     const isAwayFromDock = CLEANING_STATES.has(robotState) || RETURNING_STATES.has(robotState) ||
         robotState === 10 || robotState === 2 || robotState === 3 || robotState === 29;
     let chargeState = 0;
-    if (hasBattery && !isAwayFromDock) {
+    if (!hasBattery) {
+        chargeState = 0;
+    } else if (!isAwayFromDock) {
         if (
-            (robotState === 100 && (!Number.isFinite(chargeStatus) || chargeStatus !== 0)) ||
+            robotState === 100 ||
             (percent === 100 && chargeStatus !== 0)
         ) {
             chargeState = 2;
@@ -125,12 +136,13 @@ export function getBatteryAttributes(status = {}) {
     }
     return {
         batPercentRemaining: percent === null ? null : Math.round(percent * 2),
+        batChargeLevel: percent !== null && percent <= 10 ? 2 : percent !== null && percent < 20 ? 1 : 0,
         batChargeState: chargeState,
-        batPresent: true,
+        batPresent: hasBattery,
         batFunctionalWhileCharging: true,
         batReplaceability: 0,
         batReplacementNeeded: false,
-        batTimeToFullCharge: chargeState === 2 ? 0 : null,
+        batTimeToFullCharge: chargeState === 2 ? 0 : chargeState === 1 ? Math.ceil(100 - percent) * 180 : null,
     };
 }
 

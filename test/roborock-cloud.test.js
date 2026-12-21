@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as crypto from "node:crypto";
+import { gzipSync } from "node:zlib";
 import {
     getRoborockDeviceOptions,
     getStatusFromPayload,
@@ -7,6 +9,83 @@ import {
     RoborockTwoStepRequiredError,
     RoborockCloudClient,
 } from "../src/roborock-cloud.js";
+
+function mapReplyFrame(client, device, id, map, endpoint = crypto.createHash("md5").update(client.userData.rriot.k).digest().subarray(8, 14).toString("base64")) {
+    const cipher = crypto.createCipheriv("aes-128-cbc", client.mapNonce, Buffer.alloc(16));
+    const contents = Buffer.concat([cipher.update(gzipSync(map)), cipher.final()]);
+    const payload = Buffer.alloc(24 + contents.length);
+    payload.write(endpoint);
+    payload.writeUInt16LE(id, 16);
+    contents.copy(payload, 24);
+    const timestamp = 12345678;
+    const hex = timestamp.toString(16).padStart(8, "0");
+    const encoded = [5, 6, 3, 7, 1, 2, 0, 4].map(index => hex[index]).join("");
+    const key = crypto.createHash("md5").update(encoded + device.localKey + "TXdfu$jyZ#TZHsg4").digest();
+    const outer = crypto.createCipheriv("aes-128-ecb", key, null);
+    const encrypted = Buffer.concat([outer.update(payload), outer.final()]);
+    const frame = Buffer.alloc(23 + encrypted.length);
+    frame.write("1.0");
+    frame.writeUInt32BE(timestamp, 11);
+    frame.writeUInt16BE(301, 15);
+    frame.writeUInt16BE(encrypted.length, 17);
+    encrypted.copy(frame, 19);
+    let crc = 0xffffffff;
+    for (const byte of frame.subarray(0, -4)) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    frame.writeUInt32BE((crc ^ 0xffffffff) >>> 0, frame.length - 4);
+    return frame;
+}
+
+test("waits for the map frame after acknowledgement and binds it to device and request", async () => {
+    const client = new RoborockCloudClient({});
+    const device = { duid: "one", localKey: "test-key" };
+    client.connected = true;
+    client.devices = [device];
+    client.userData = { rriot: { u: "user", k: "account-key" } };
+    let sent;
+    client.mqttClient = { publish(_topic, packet, _options, callback) { sent = packet; callback(); } };
+    const pending = client.request(device, "get_map_v1", [], 1000, { map: true });
+    const id = client.messageId;
+    const timestamp = sent.readUInt32BE(11).toString(16).padStart(8, "0");
+    const encoded = [5, 6, 3, 7, 1, 2, 0, 4].map(index => timestamp[index]).join("");
+    const key = crypto.createHash("md5").update(encoded + device.localKey + "TXdfu$jyZ#TZHsg4").digest();
+    const decipher = crypto.createDecipheriv("aes-128-ecb", key, null);
+    const request = JSON.parse(Buffer.concat([decipher.update(sent.subarray(19, -4)), decipher.final()]).toString());
+    const command = JSON.parse(request.dps[101]);
+    assert.equal(command.id, id);
+    assert.equal(command.security.nonce, client.mapNonce.toString("hex"));
+    assert.equal(command.security.endpoint, crypto.createHash("md5").update("account-key").digest().subarray(8, 14).toString("base64"));
+    client.handleReply("one", { dps: { id, result: ["ok"] } });
+    assert.equal(client.pendingRequests.size, 1);
+    const frame = mapReplyFrame(client, device, id, Buffer.from("map data"));
+    client.handleMqttMessage(frame, () => {}, "rr/m/o/user/client/other");
+    assert.equal(client.pendingRequests.size, 1);
+    const wrongEndpoint = mapReplyFrame(client, device, id, Buffer.from("wrong"), "other");
+    client.handleMqttMessage(wrongEndpoint, () => {}, "rr/m/o/user/client/one");
+    assert.equal(client.pendingRequests.size, 1);
+    client.handleMqttMessage(frame, () => {}, "rr/m/o/user/client/one/map");
+    assert.equal((await pending).toString(), "map data");
+    assert.equal(client.pendingRequests.size, 0);
+});
+
+test("wraps request IDs without reusing an outstanding ID", async () => {
+    const client = new RoborockCloudClient({});
+    const device = { duid: "one", localKey: "test-key" };
+    client.connected = true;
+    client.userData = { rriot: { u: "user" } };
+    client.mqttClient = { publish(_topic, _packet, _options, callback) { callback(); } };
+    client.messageId = 65534;
+    const first = client.request(device, "get_status", []);
+    assert.equal(client.messageId, 65535);
+    client.messageId = 65534;
+    const second = client.request(device, "get_status", []);
+    assert.equal(client.messageId, 1);
+    client.handleReply("one", { dps: { id: 65535, result: [] } });
+    client.handleReply("one", { dps: { id: 1, result: [] } });
+    await Promise.all([first, second]);
+});
 
 test("correlates robot replies with the requesting device and request ID", async () => {
     const client = new RoborockCloudClient({});

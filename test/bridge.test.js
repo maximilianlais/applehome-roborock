@@ -53,6 +53,40 @@ test("uses the adapter configuration loaded after bridge construction", async ()
     assert.equal(selectedDeviceId, "selected-vacuum");
 });
 
+test("starts in adapter mode with its initial status", async () => {
+    const errors = [];
+    const bridge = new RoborockMatterBridge({
+        config: { loginMethod: "adapter", sourceInstance: "roborock.0", deviceId: "test" },
+        subscribeForeignStatesAsync: async () => {},
+        log: { error: message => errors.push(message), info() {} },
+    });
+    bridge.readStatus = async () => ({ state: 8 });
+    bridge.loadAreas = async () => {};
+    let started = false;
+    bridge.createMatterNode = async () => {
+        bridge.node = { start: async () => { started = true; }, close: async () => {} };
+    };
+    bridge.startMapRefreshTimer = () => {};
+    await bridge.start();
+    assert.equal(started, true);
+    assert.deepEqual(errors, []);
+});
+
+test("reconciles temporary start from direct status updates", async () => {
+    const bridge = new RoborockMatterBridge({ config: {}, log: { warn() {} } });
+    bridge.status = { state: 8, battery: 100 };
+    bridge.endpoint = { setStateOf: async () => {} };
+    bridge.startDisplay();
+    try {
+        await bridge.onDirectStatus("test", "test", { battery: 99 });
+        assert.ok(bridge.pendingStartDisplay);
+        await bridge.onDirectStatus("test", "test", { state: 18 });
+        assert.equal(bridge.pendingStartDisplay, null);
+    } finally {
+        bridge.clearStartDisplay();
+    }
+});
+
 test("asks for a device selection rather than a DUID in direct login mode", async () => {
     const errors = [];
     const bridge = new RoborockMatterBridge({
@@ -103,7 +137,7 @@ test("encodes semantic adapter versions monotonically for Matter", () => {
     assert.throws(() => matterSoftwareVersion("0.1000.0"), /exceeds/);
 });
 
-test("publishes an operational error for error states without an error code", async () => {
+test("reports the error state without inventing a robot error code", async () => {
     const bridge = new RoborockMatterBridge({ config: {} });
     const writes = [];
     bridge.endpoint = { setStateOf: async (behavior, state) => writes.push({ behavior, state }) };
@@ -111,7 +145,87 @@ test("publishes an operational error for error states without an error code", as
     await bridge.updateMatterState({ state: 9, error_code: 0 });
 
     assert.equal(writes[0].state.operationalState, 3);
-    assert.equal(writes[0].state.operationalError.errorStateId, OperationalState.ErrorState.UnableToCompleteOperation);
+    assert.equal(writes[0].state.operationalError.errorStateId, OperationalState.ErrorState.NoError);
+});
+
+test("translates robot and dock errors while suppressing faults during a run", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    const writes = [];
+    bridge.endpoint = { setStateOf: async (_behavior, state) => writes.push(state) };
+    const errorFor = async status => {
+        writes.length = 0;
+        await bridge.updateMatterState(status);
+        return writes[0];
+    };
+    assert.equal((await errorFor({ state: 12, error_code: 7 })).operationalError.errorStateId, 65);
+    assert.equal((await errorFor({ state: 8, dock_type: 3, dock_error_status: 38 })).operationalError.errorStateId, 68);
+    assert.equal((await errorFor({ state: 8, dock_type: 3, dock_error_status: 39 })).operationalError.errorStateId, 74);
+    assert.equal((await errorFor({ state: 8, dock_type: 3, dss: 4 })).operationalError.errorStateId, 68);
+    assert.equal((await errorFor({ state: 8, dock_type: 3, dss: 16 })).operationalError.errorStateId, 74);
+    assert.equal((await errorFor({ state: 8, dock_type: 3, dock_error_status: 0, water_shortage_status: 1 })).operationalError.errorStateId, 0);
+    assert.equal((await errorFor({ state: 5, dock_error_status: 38 })).operationalError.errorStateId, 0);
+    assert.equal((await errorFor({ state: 8, error_code: 2105 })).operationalError, undefined);
+    bridge.selectedCleanMode = 0;
+    assert.equal((await errorFor({ state: 8, dock_error_status: 38 })).operationalError.errorStateId, 0);
+});
+
+test("holds the clean mode during the return and dock activities", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    const writes = [];
+    bridge.endpoint = { setStateOf: async (_behavior, state) => writes.push(state) };
+    await bridge.updateMatterState({ state: 5, fan_power: 105, water_box_mode: 203 });
+    assert.equal(writes[2].currentMode, 1);
+    writes.length = 0;
+    await bridge.updateMatterState({ state: 6, fan_power: 102, water_box_mode: 203 });
+    assert.equal(writes[2].currentMode, 1);
+    writes.length = 0;
+    await bridge.updateMatterState({ state: 23, fan_power: 102, water_box_mode: 203 });
+    assert.equal(writes[2].currentMode, 1);
+});
+
+test("initializes the cleaning mode when the first status arrives after Matter starts", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    const writes = [];
+    bridge.endpoint = { setStateOf: async (_behavior, state) => writes.push(state) };
+    await bridge.updateMatterState({});
+    writes.length = 0;
+    await bridge.updateMatterState({ state: 8, fan_power: 102, water_box_mode: 200 });
+    assert.equal(writes[2].currentMode, 4);
+});
+
+test("holds a user-selected mode until the live robot status confirms it", async () => {
+    const bridge = new RoborockMatterBridge({
+        config: {},
+        setForeignStateAsync: async () => {},
+    });
+    const writes = [];
+    bridge.endpoint = { setStateOf: async (_behavior, state) => writes.push(state) };
+    bridge.status = { state: 8, fan_power: 102, water_box_mode: 200 };
+    await bridge.handleCleanMode(1);
+    await bridge.updateMatterState({ state: 5, fan_power: 102, water_box_mode: 200 });
+    assert.equal(writes[2].currentMode, 1);
+    writes.length = 0;
+    await bridge.updateMatterState({ state: 5, fan_power: 105, water_box_mode: 203 });
+    assert.equal(writes[2].currentMode, 1);
+    assert.equal(bridge.cleanModePendingUntil, 0);
+    writes.length = 0;
+    await bridge.updateMatterState({ state: 5, fan_power: 103, water_box_mode: 200 });
+    assert.equal(writes[2].currentMode, 5);
+});
+
+test("reconciles an optimistic start using the robot state, not configured fallbacks", async () => {
+    const bridge = new RoborockMatterBridge({
+        config: { extendedOperationalStates: false, faultReporting: false },
+    });
+    bridge.startDisplay();
+    try {
+        await bridge.updateMatterState({ state: 23 }, { observedState: true });
+        assert.ok(bridge.pendingStartDisplay);
+        await bridge.updateMatterState({ state: 12 }, { observedState: true });
+        assert.equal(bridge.pendingStartDisplay, null);
+    } finally {
+        bridge.clearStartDisplay();
+    }
 });
 
 test("retains the last state before endpoint startup and the run across dock activities", async () => {
@@ -134,6 +248,75 @@ test("retains the last state before endpoint startup and the run across dock act
     writes.length = 0;
     await bridge.updateMatterState({ state: 22 });
     assert.equal(writes[1].currentMode, MatterRunMode.IDLE);
+});
+
+test("temporarily reports cleaning after a start until the robot confirms it", async () => {
+    const bridge = new RoborockMatterBridge({ config: {}, log: { warn() {} } });
+    const writes = [];
+    bridge.status = { state: 8, battery: 100, charge_status: 1 };
+    bridge.endpoint = {
+        stateOf: () => ({ selectedAreas: [] }),
+        setStateOf: async (_behavior, state) => writes.push(state),
+    };
+    bridge.sendCommand = async () => {};
+    try {
+        await bridge.handleRunMode(MatterRunMode.CLEANING);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(writes[0].operationalState, 1);
+        assert.equal(writes[1].currentMode, MatterRunMode.CLEANING);
+        await bridge.updateMatterState(bridge.status, { observedState: true });
+        assert.ok(bridge.pendingStartDisplay);
+        bridge.status = { state: 18, battery: 100 };
+        await bridge.updateMatterState(bridge.status, { observedState: true });
+        assert.equal(bridge.pendingStartDisplay, null);
+        assert.equal(writes.at(-4).operationalState, 1);
+    } finally {
+        bridge.clearStartDisplay();
+    }
+});
+
+test("withdraws the temporary start indication for an error or contradictory states", async () => {
+    const bridge = new RoborockMatterBridge({ config: {}, log: { warn() {} } });
+    const writes = [];
+    bridge.status = { state: 8, battery: 100 };
+    bridge.endpoint = { setStateOf: async (_behavior, state) => writes.push(state) };
+    try {
+        bridge.startDisplay();
+        await bridge.updateMatterState({ state: 12, error_code: 7 }, { observedState: true });
+        assert.equal(bridge.pendingStartDisplay, null);
+        assert.equal(writes[0].operationalState, 3);
+        writes.length = 0;
+        bridge.startDisplay();
+        await bridge.updateMatterState({ state: 3 }, { observedState: true });
+        assert.equal(writes[0].operationalState, 1);
+        await bridge.updateMatterState({ state: 3 }, { observedState: true });
+        assert.equal(bridge.pendingStartDisplay, null);
+        assert.equal(writes[4].operationalState, 0);
+    } finally {
+        bridge.clearStartDisplay();
+    }
+});
+
+test("does not display a start when the command fails", async () => {
+    const bridge = new RoborockMatterBridge({ config: {}, log: { warn() {} } });
+    bridge.status = { state: 100 };
+    bridge.endpoint = { stateOf: () => ({ selectedAreas: [] }) };
+    bridge.sendCommand = async () => { throw new Error("rejected"); };
+    await assert.rejects(bridge.handleRunMode(MatterRunMode.CLEANING), /rejected/);
+    assert.equal(bridge.pendingStartDisplay, null);
+});
+
+test("restores the reported state when temporary start indication expires", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const bridge = new RoborockMatterBridge({ config: {}, log: { warn() {} } });
+    const writes = [];
+    bridge.status = { state: 100, battery: 100 };
+    bridge.endpoint = { setStateOf: async (_behavior, state) => writes.push(state) };
+    bridge.startDisplay();
+    t.mock.timers.tick(120_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(bridge.pendingStartDisplay, null);
+    assert.equal(writes[0].operationalState, 66);
 });
 
 test("logs changed status diagnostics only when debug mode is enabled", async () => {
@@ -659,7 +842,10 @@ test("starts the vacuum endpoint without rooms and publishes rooms later", async
         const response = await bridge.endpoint.act(agent => agent.get(RoborockOperationalStateServer).resume());
         assert.equal(response.commandResponseState.errorStateId, OperationalState.ErrorState.NoError);
         assert.deepEqual(calls.at(-1), ["app_segment_clean", [{ segments: [16], repeat: 1 }]]);
-        await bridge.updateMatterState({ state: 5, error_code: 38 });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 1);
+        assert.equal(bridge.endpoint.stateOf(RoborockRunModeServer).currentMode, MatterRunMode.CLEANING);
+        await bridge.updateMatterState({ state: 5, error_code: 38 }, { observedState: true });
         assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 1);
         assert.equal(bridge.endpoint.stateOf(RoborockRunModeServer).currentMode, MatterRunMode.CLEANING);
         await bridge.updateMatterState({ state: 23, error_code: 0 });
@@ -670,6 +856,126 @@ test("starts the vacuum endpoint without rooms and publishes rooms later", async
         assert.equal(bridge.endpoint.stateOf(RoborockRunModeServer).currentMode, MatterRunMode.CLEANING);
         await bridge.updateMatterState({ state: 5, error_code: 0 });
         assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 1);
+        await bridge.updateMatterState({ state: 100, battery: 100, error_code: 0, dock_error_status: 38 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 3);
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalError.errorStateId, 68);
+        await bridge.updateMatterState({ state: 100, battery: 100, error_code: 0, dock_error_status: 38 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalError.errorStateId, 68);
+        await bridge.updateMatterState({ state: 100, battery: 100, error_code: 2105 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 3);
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalError.errorStateId, 68);
+        await bridge.updateMatterState({ state: 100, battery: 100, error_code: 0, dock_error_status: 0 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 66);
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalError.errorStateId, 0);
+    } finally {
+        ServerNode.create = createNode;
+        await bridge.node?.close();
+    }
+});
+
+test("starts a real Matter endpoint with optional operational states disabled", async () => {
+    const environment = new Environment("basic-vacuum-test");
+    const crypto = MockCrypto(5);
+    environment.set(Crypto, crypto);
+    environment.set(Entropy, crypto);
+    environment.set(Network, new NetworkSimulator().addHost(130));
+    new MockStorageService(environment);
+    const createNode = ServerNode.create;
+    ServerNode.create = function (options) {
+        return createNode.call(this, { ...options, environment });
+    };
+    const bridge = new RoborockMatterBridge({
+        config: {
+            passcode: 20202021,
+            discriminator: 3840,
+            extendedOperationalStates: false,
+            chargingDockedStates: false,
+            faultReporting: false,
+            faultAttribute: false,
+        },
+        log: { warn() {} },
+    });
+    try {
+        bridge.status = { state: 8, battery: 95 };
+        await bridge.createMatterNode("test");
+        await bridge.node.start();
+        await bridge.updateMatterState({ state: 6 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 0);
+        await bridge.updateMatterState({ state: 23 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 1);
+        await bridge.updateMatterState({ state: 12, error_code: 7 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 0);
+        await bridge.updateMatterState({ state: 8, dock_error_status: 38 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 0);
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalError.errorStateId, 0);
+    } finally {
+        ServerNode.create = createNode;
+        await bridge.node?.close();
+    }
+});
+
+test("publishes only the live robot segment on the current map", async () => {
+    const environment = new Environment("live-map-test");
+    const crypto = MockCrypto(6);
+    environment.set(Crypto, crypto);
+    environment.set(Entropy, crypto);
+    environment.set(Network, new NetworkSimulator().addHost(131));
+    new MockStorageService(environment);
+    const createNode = ServerNode.create;
+    ServerNode.create = function (options) {
+        return createNode.call(this, { ...options, environment });
+    };
+    const bridge = new RoborockMatterBridge({
+        config: { passcode: 20202021, discriminator: 3840 },
+        log: { warn() {} },
+    });
+    const map = Buffer.alloc(65);
+    map.write("rr");
+    map.writeUInt16LE(20, 2);
+    map.writeUInt32LE(map.length, 4);
+    map.writeUInt16LE(2, 20);
+    map.writeUInt16LE(28, 22);
+    map.writeUInt32LE(1, 24);
+    map.writeInt32LE(1, 40);
+    map.writeInt32LE(1, 44);
+    map[48] = (16 << 3) | 7;
+    map.writeUInt16LE(8, 49);
+    map.writeUInt16LE(8, 51);
+    map.writeUInt32LE(8, 53);
+    try {
+        bridge.status = { state: 5, map_status: 0 };
+        await bridge.createMatterNode("test");
+        await bridge.node.start();
+        await bridge.publishAreas({
+            maps: [{ mapId: 0, name: "Floor" }],
+            areas: [{ areaId: 16, mapId: 0, segmentId: 16, name: "Kitchen" }],
+        });
+        await bridge.endpoint.act(agent => agent.get(RoborockServiceAreaServer).selectAreas({ newAreas: [16] }));
+        bridge.cloudDevice = { duid: "test" };
+        bridge.cloudClient = { request: async () => map };
+        await bridge.fetchLiveMap();
+        let state = bridge.endpoint.stateOf(RoborockServiceAreaServer);
+        assert.equal(state.currentArea, 16);
+        assert.equal(state.progress[0].status, ServiceArea.OperationalStatus.Operating);
+        assert.match(bridge.getLiveMapStatus(), /Kitchen/);
+        map[48] = 7;
+        await bridge.fetchLiveMap();
+        assert.equal(state.currentArea, null);
+        assert.equal(state.progress[0].status, ServiceArea.OperationalStatus.Pending);
+        map[48] = (16 << 3) | 7;
+        await bridge.fetchLiveMap();
+        let finishRequest;
+        bridge.cloudClient.request = () => new Promise(resolve => { finishRequest = resolve; });
+        const stale = bridge.fetchLiveMap();
+        bridge.status.map_status = 4;
+        finishRequest(map);
+        await assert.rejects(stale, /active map changed/);
+        assert.equal(state.currentArea, null);
+        bridge.status.map_status = 0;
+        await bridge.onDirectStatus("test", "test", { state: 8 });
+        state = bridge.endpoint.stateOf(RoborockServiceAreaServer);
+        assert.equal(state.currentArea, null);
+        assert.equal(state.progress[0].status, ServiceArea.OperationalStatus.Pending);
     } finally {
         ServerNode.create = createNode;
         await bridge.node?.close();

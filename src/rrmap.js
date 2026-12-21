@@ -1,0 +1,79 @@
+const MAX_PIXELS = 4_000_000;
+
+function roundEven(value) {
+    const lower = Math.floor(value);
+    return value - lower === 0.5 ? lower + (lower % 2 !== 0 ? 1 : 0) : Math.round(value);
+}
+
+export function parseRoborockMap(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 20 || buffer.toString("ascii", 0, 2) !== "rr") {
+        throw new Error("Invalid Roborock map header.");
+    }
+    const end = buffer.readUInt32LE(4);
+    if (end < 20 || end > buffer.length) throw new Error("Invalid Roborock map length.");
+    let image;
+    let position;
+    for (let offset = 20; offset < end;) {
+        if (offset + 8 > end) throw new Error("Incomplete Roborock map block.");
+        const type = buffer.readUInt16LE(offset);
+        const header = buffer.readUInt16LE(offset + 2);
+        const length = buffer.readUInt32LE(offset + 4);
+        const data = offset + header;
+        const next = data + length;
+        if (header < 8 || next > end) throw new Error("Invalid Roborock map block.");
+        if (type === 2 && header >= 28) {
+            const top = buffer.readInt32LE(data - 16);
+            const left = buffer.readInt32LE(data - 12);
+            const height = buffer.readInt32LE(data - 8);
+            const width = buffer.readInt32LE(data - 4);
+            if (width <= 0 || height <= 0 || width * height > MAX_PIXELS || width * height > length) {
+                throw new Error("Invalid Roborock map dimensions.");
+            }
+            image = { top, left, height, width, pixels: buffer.subarray(data, data + width * height) };
+        } else if (type === 8 && length >= 8) {
+            position = { x: buffer.readInt32LE(data), y: buffer.readInt32LE(data + 4) };
+        }
+        offset = next;
+    }
+    if (!image) throw new Error("Roborock map image is unavailable.");
+    let robot = null;
+    if (position) {
+        const x = roundEven(position.x / 50 - image.left);
+        const y = roundEven(position.y / 50 - image.top);
+        if (x >= 0 && y >= 0 && x < image.width && y < image.height) {
+            const pixel = image.pixels[y * image.width + x];
+            robot = { x, y, segmentId: pixel !== 255 && pixel !== 7 && (pixel & 7) === 7 ? pixel >> 3 : null };
+        }
+    }
+    return { ...image, robot };
+}
+
+export function renderRoborockMap(map) {
+    const colors = ["#69a9dd", "#82c5a1", "#e8c879", "#bd9bda", "#e6a39c", "#80c9ce"];
+    const paths = Array.from({ length: colors.length + 2 }, () => []);
+    const step = Math.max(1, Math.ceil(Math.max(map.width, map.height) / 512));
+    for (let y = 0; y < map.height; y += step) {
+        let start = 0;
+        let previous = -1;
+        for (let x = 0; x <= map.width; x = Math.min(x + step, map.width)) {
+            const pixel = x < map.width ? map.pixels[y * map.width + x] : 0;
+            const color = x === map.width || pixel === 0 ? -1
+                : pixel !== 255 && pixel !== 7 && (pixel & 7) === 7 ? (pixel >> 3) % colors.length
+                    : (pixel & 7) === 7 ? colors.length : colors.length + 1;
+            if (color !== previous) {
+                if (previous >= 0) paths[previous].push(`M${start} ${y}h${x - start}v${step}H${start}z`);
+                previous = color;
+                start = x;
+            }
+            if (x === map.width) break;
+        }
+    }
+    const palette = [...colors, "#dddddd", "#656c75"];
+    const shapes = paths.map((commands, index) => commands.length
+        ? `<path fill="${palette[index]}" d="${commands.join("")}"/>` : "").join("");
+    const marker = map.robot
+        ? `<circle cx="${map.robot.x + 0.5}" cy="${map.robot.y + 0.5}" r="2" fill="#e33" stroke="#fff" stroke-width=".5"/>`
+        : "";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${map.width} ${map.height}" shape-rendering="crispEdges">${shapes}${marker}</svg>`;
+    return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}

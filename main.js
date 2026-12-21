@@ -38,6 +38,20 @@ class AppleHomeRoborock extends utils.Adapter {
             this.sendTo(obj.from, obj.command, this.bridge.getMatterConnectionStatus(), obj.callback);
             return;
         }
+        if (obj.command === "getLiveMapStatus") {
+            this.sendTo(obj.from, obj.command, this.bridge.getLiveMapStatus(), obj.callback);
+            return;
+        }
+        if (obj.command === "getLiveMapImage") {
+            try {
+                this.sendTo(obj.from, obj.command, await this.bridge.getLiveMapImage(), obj.callback);
+            } catch (error) {
+                this.log.warn(`Could not load the Roborock map in settings: ${error.message}`);
+                const message = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="80"><text x="10" y="40">Map unavailable. Check the ioBroker log.</text></svg>';
+                this.sendTo(obj.from, obj.command, `data:image/svg+xml;base64,${Buffer.from(message).toString("base64")}`, obj.callback);
+            }
+            return;
+        }
         if (!["getRoborockDevices", "testRoborockLogin"].includes(obj.command)) {
             return;
         }

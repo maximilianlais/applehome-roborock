@@ -33,16 +33,22 @@ Ein unter `Name shown in Apple Home` eingetragener Name wird nach dem Adapterneu
 
 Die Matter-Softwareversion entspricht der Adapterversion; die Anzeige in Apple Home hängt vom Controller ab.
 
+Die Ladezustandsübersetzung behandelt Roborock-Status 100 wie im Referenzprojekt als voll geladen. Fehlt der Akkustand, meldet die Bridge den Batteriestatus als unbekannt; während des Ladens wird die Restzeit anhand von drei Minuten pro Prozentpunkt geschätzt.
+
 Für Diagnoseausgaben den Schalter `Enable debug logging` auf der Einstellungsseite `Debug` aktivieren, speichern und den Adapter neu starten. Die Meldungen erscheinen mit dem Präfix `[Diagnostics]` auf Protokolllevel `info`; das Instanz-Loglevel und der Protokollfilter müssen `info` anzeigen. Das Protokoll enthält geänderte Roborock-Statusfelder, Matter-Zustände einschließlich Akku und Ladezustand sowie Befehle und deren Übersetzung. Sensible Felder werden maskiert und große Werte gekürzt; vor dem Weitergeben des Protokolls persönliche Angaben prüfen.
 
 Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und Reinigungsstatus, Start/Stopp, Pause/Fortsetzen, Rückkehr zur Ladestation, Reinigungsmodi und Akkustatus bereit. Wenn der Roborock-Adapter Raumzustände angelegt hat, können auch Karten und Räume ausgewählt werden. Die Raumliste basiert auf den booleschen Zuständen `Devices.<DUID>.floors.<mapId>.<segmentId>`.
 
-Der aktuell gereinigte Raum und sein Fortschritt werden noch nicht live ermittelt. Ausgewählte Räume bleiben daher bis zu einer zuverlässigen Positionsmeldung als ausstehend markiert.
+Bei direkter Anmeldung zeigt der Tab `Map` nach einem Klick die aktuelle Roborock-V1-Karte mit der Roboterposition als rotem Punkt. Zum Aktualisieren den Tab erneut öffnen. Die Karte enthält private Grundrissdaten und wird nicht dauerhaft gespeichert.
+
+Während der Reinigung wird die Karte regelmäßig direkt vom Roboter abgerufen. Liegt seine Position eindeutig in einem bekannten Segment der aktiven Karte, meldet die Bridge den Raum als aktuellen Matter-Raum und bei ausgewählten Räumen als in Bearbeitung. Ein Raum wird nicht allein durch Verlassen als abgeschlossen markiert. Ist keine eindeutige oder aktuelle Position verfügbar, bleibt der aktuelle Raum unbekannt. Die Live-Kartenfunktion setzt die direkte Anmeldung und eine V1-Kartenantwort voraus; im Adaptermodus ist sie nicht verfügbar.
 
 Pro Reinigung können nur Räume einer Karte ausgewählt werden. Falls erforderlich, fordert die Bridge den Roborock-Adapter auf, diese Karte zu laden, und wartet auf die Bestätigung über `deviceStatus.map_status`. Erst danach werden die Räume ausgewählt und die Segmentreinigung gestartet. Ohne Bestätigung wird kein Reinigungsbefehl gesendet.
 Bei direkter Anmeldung werden die gewählten Raumsegmente für einen Durchgang als `segments` und `repeat: 1` an den Roboter übermittelt. Lehnt er den Befehl ab, erscheint ein vorhandener numerischer Fehlercode im ioBroker-Protokoll.
 
 Fordert Apple Home bei einem angedockten Roboter das Fortsetzen an, obwohl der Roboter keinen laufenden Auftrag meldet, startet die Bridge die ausgewählten Räume als neue Reinigung. Ein noch offener Raumreinigungsauftrag wird stattdessen fortgesetzt.
+
+Nach einem erfolgreich gesendeten Start- oder Fortsetzungsbefehl zeigt Matter vorübergehend Reinigung an, solange der Roboter noch den alten Zustand meldet. Bei Bestätigung, einem Fehler, wiederholtem widersprechendem Status oder spätestens nach zwei Minuten folgt die Bridge wieder dem Roborock-Status. Die Anzeige bestätigt nicht, dass die Reinigung tatsächlich begonnen hat.
 
 Die Räume werden in der Reihenfolge der verfügbaren Raumdaten bereitgestellt und bei mehreren bekannten Karten mit deren Namen gekennzeichnet. Eine Auswahl über mehrere Karten wird unmittelbar abgelehnt. Apple Home bestimmt die tatsächliche Darstellung und ein mögliches Stockwerk-Auswahlfeld.
 
@@ -51,9 +57,9 @@ Karten und Räume werden alle fünf Minuten bei ruhendem Roboter aktualisiert un
 Wenn die Raumliste leer bleibt, zeigt das ioBroker-Protokoll Fehler beim Raumabruf und bei direkter Anmeldung die Anzahl geladener Räume und Karten. Bei einem Fehler einer einzelnen Karte werden die erfolgreich gelesenen Karten trotzdem bereitgestellt, sofern der ursprüngliche Kartenstand sicher wiederhergestellt werden konnte.
 Bei einem Zeitlimit einer bestätigten Roborock-Abfrage nennt das Protokoll zusätzlich die währenddessen eingegangenen MQTT-Nachrichten und die für das Gerät lesbaren Nachrichten; deren Inhalte werden dabei nicht protokolliert.
 
-Die Roborock-Betriebszustände werden entsprechend der Standardzuordnung des Referenzprojekts nach Matter übersetzt. Für einige Tätigkeiten ohne eigenen Matter-Zustand bleibt der letzte bekannte Zustand bestehen; bei anderen unbekannten Zuständen entscheidet `charge_status` zwischen Laden und gestoppt. Auch Zustand 1 (Start) nutzt diesen Rückfall. Rückfahrt und Stationsarbeiten behalten den vorherigen Reinigungsmodus. Bei Ladezuständen entscheidet der Akkustand ab 100 % über „angedockt“ statt „ladend“, wie im Referenzprojekt. Der separate Akku-Ladestatus berücksichtigt weiterhin `charge_status` und kann daher abweichen.
+Die Roborock-Betriebszustände werden entsprechend der Standardzuordnung des Referenzprojekts nach Matter übersetzt. Für einige Tätigkeiten ohne eigenen Matter-Zustand bleibt der letzte bekannte Zustand bestehen; bei anderen unbekannten Zuständen entscheidet `charge_status` zwischen Laden und gestoppt. Auch Zustand 1 (Start) nutzt diesen Rückfall. Rückfahrt und Stationsarbeiten behalten den vorherigen Reinigungs- und Run-Modus. Bei Ladezuständen entscheidet der Akkustand über „angedockt“ statt „ladend“; die Schwelle ist unter `Battery percentage considered fully charged` einstellbar und beträgt standardmäßig 100 %. Der separate Akku-Ladestatus berücksichtigt weiterhin `charge_status` und kann daher abweichen.
 
-Fehlerzustände und nicht verschwindende Roborock-Fehlercodes werden weiterhin allgemein als Betriebsfehler gemeldet, außer während einer laufenden Reinigung. Die ausführliche Fehler- und Tankdiagnose sowie die vorübergehende Startanzeige des Referenzprojekts sind nicht übernommen. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung.
+Bekannte V1-Roboterfehler und Tankwarnungen werden wie im Referenzprojekt auf Matter-Fehler abgebildet. Tankwarnungen werden bei ausdrücklich gewähltem reinem Saugen und Fehler während eines laufenden Auftrags unterdrückt; unbekannte Fehlercodes überschreiben keinen bestehenden Fehler. Im Tab `Matter` lassen sich erweiterte Betriebszustände, Lade-/Dockzustände, Roboterfehler und das Matter-Fehlerattribut unabhängig abschalten. Das Abschalten der Roboterfehler unterdrückt Tankwarnungen nicht; dafür muss das Fehlerattribut abgeschaltet werden. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung; die geräteabhängige Auswahl unterstützter Modi aus dem Referenzprojekt ist noch nicht verfügbar.
 
 ### Hinweise
 
@@ -93,16 +99,22 @@ The `Name shown in Apple Home` setting is applied as the Matter node label after
 
 The Matter software version follows the adapter version; its display depends on the controller.
 
+The battery mapping treats Roborock state 100 as fully charged, as in the reference project. When the battery percentage is missing, the battery state is unknown; while charging, the remaining time is estimated at three minutes per percentage point.
+
 For diagnostics, enable `Enable debug logging` on the `Debug` settings page, save and restart the adapter. Messages have the prefix `[Diagnostics]` and use the `info` level; the instance log level and log filter must include `info`. The log includes changed Roborock status fields, Matter states including battery and charge state, and command translations. Sensitive fields are redacted and large values are truncated; check logs for personal information before sharing.
 
 The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes and battery status. When the Roborock adapter has created room states, maps and rooms can also be selected. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
 
-The currently cleaned room and its progress are not yet tracked live. Selected rooms therefore remain pending until reliable position reporting is available.
+With direct login, click the `Map` tab's image control to fetch the current Roborock V1 map; a red dot marks the robot. Reopen the tab to refresh. Map images contain private floor-plan data and are not stored persistently.
+
+During cleaning, the bridge periodically fetches the map directly from the robot. When the position is unambiguously inside a known segment of the active map, the bridge publishes it as the current Matter area and marks selected rooms as operating. Leaving a room alone does not mark it completed. If the position is unavailable, ambiguous or stale, the current area is unknown. Live maps require direct login and a V1 map response; adapter mode is not supported.
 
 Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map and waits for `deviceStatus.map_status` to confirm it before selecting the requested rooms and starting segment cleaning. If the switch is not confirmed, no cleaning command is sent.
 With direct login, selected room segments are sent as `segments` with `repeat: 1` for one pass. If the robot rejects the command, a numeric error code is logged when available.
 
 If Apple Home requests resume while the robot is docked and reports no active task, the bridge starts a new clean of the selected rooms. An unfinished room-cleaning task is resumed instead.
+
+After a start or resume command is sent successfully, Matter temporarily displays cleaning while the robot still reports its previous state. The bridge returns to the Roborock status on confirmation, an error, repeated contradictory updates, or after at most two minutes. This display does not confirm that cleaning has actually started.
 
 Rooms are published in the order of the available room data and labelled with their map name when multiple maps are known. A selection spanning multiple maps is rejected immediately. Apple Home controls the display and any floor selector.
 
@@ -111,9 +123,9 @@ Maps and rooms are refreshed every five minutes while the robot is idle and publ
 If the room list remains empty, the ioBroker log reports room-fetch errors and, with direct login, how many rooms and maps were loaded. If one map fails, successfully loaded maps are still published provided the original map was safely restored.
 When a confirmed Roborock request times out, the log also reports the MQTT messages received while waiting and those decoded for the device; their contents are not logged.
 
-Roborock operational states follow the reference project's default Matter mapping. Activities without a matching Matter state retain the last known state; for other unknown states, `charge_status` selects charging or stopped. State 1 (starting) also uses this fallback. Return trips and dock activities retain the previous run mode. For charging states, the battery level selects docked at 100% and charging below it, as in the reference. The separate battery charge attribute still uses `charge_status` and can therefore differ.
+Roborock operational states follow the reference project's default Matter mapping. Activities without a matching Matter state retain the last known state; for other unknown states, `charge_status` selects charging or stopped. State 1 (starting) also uses this fallback. Return trips and dock activities retain the previous clean and run modes. For charging states, the battery level selects docked at the configurable `Battery percentage considered fully charged` threshold (100% by default). The separate battery charge attribute still uses `charge_status` and can therefore differ.
 
-Error states and persistent Roborock error codes are still reported as a generic operational error, except during an active cleaning run. The reference project's detailed error and tank diagnostics and its temporary start indication are not implemented. S7 MaxV cleaning modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
+Known V1 robot errors and tank warnings are mapped to Matter errors as in the reference project. Tank warnings are suppressed for an explicitly selected vacuum-only mode, and errors are suppressed during an active run; unknown error codes do not overwrite an existing error. The `Matter` tab independently controls extended states, charging/docked states, robot errors and the Matter error attribute. Disabling robot errors does not disable tank warnings; disable the error attribute for that. S7 MaxV cleaning modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max; the reference project's device-dependent mode selection is not yet available.
 
 ### Notes
 

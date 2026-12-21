@@ -120,6 +120,33 @@
           "min": 5540,
           "max": 65535
         },
+        "chargedBatteryThreshold": {
+          "type": "number",
+          "label": "Battery percentage considered fully charged",
+          "default": 100,
+          "min": 1,
+          "max": 100
+        },
+        "extendedOperationalStates": {
+          "type": "checkbox",
+          "label": "Report return and dock activity states",
+          "default": true
+        },
+        "chargingDockedStates": {
+          "type": "checkbox",
+          "label": "Report charging and docked states",
+          "default": true
+        },
+        "faultReporting": {
+          "type": "checkbox",
+          "label": "Report Roborock errors",
+          "default": true
+        },
+        "faultAttribute": {
+          "type": "checkbox",
+          "label": "Report Matter error details and tank warnings",
+          "default": true
+        },
         "passcode": {
           "type": "number",
           "label": "Matter setup passcode (0 = generate on startup)",
@@ -133,6 +160,37 @@
           "default": -1,
           "min": -1,
           "max": 4095
+        }
+      }
+    },
+    "map": {
+      "type": "panel",
+      "label": "Map",
+      "items": {
+        "_mapInfo": {
+          "type": "text",
+          "text": "The current map is fetched directly from Roborock. The red marker shows the robot's position. Open the map again to refresh it. Map images contain private floor-plan information.",
+          "hidden": "data.loginMethod !== 'cloud'"
+        },
+        "_mapAdapterInfo": {
+          "type": "text",
+          "text": "Live map display and position tracking require direct Roborock login.",
+          "hidden": "data.loginMethod === 'cloud'"
+        },
+        "_mapImage": {
+          "type": "imageSendTo",
+          "command": "getLiveMapImage",
+          "label": "Current Roborock map",
+          "sendFirstByClick": true,
+          "width": 600,
+          "height": 600,
+          "hidden": "data.loginMethod !== 'cloud'"
+        },
+        "_mapStatus": {
+          "type": "textSendTo",
+          "command": "getLiveMapStatus",
+          "label": "Map status",
+          "hidden": "data.loginMethod !== 'cloud'"
         }
       }
     },

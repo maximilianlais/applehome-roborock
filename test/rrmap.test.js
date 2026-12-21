@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseRoborockMap, renderRoborockMap } from "../src/rrmap.js";
+
+function mapFixture(pixel, x = 5000, y = 10000) {
+    const map = Buffer.alloc(20 + 28 + 4 + 8 + 8);
+    map.write("rr");
+    map.writeUInt16LE(20, 2);
+    map.writeUInt32LE(map.length, 4);
+    map.writeUInt16LE(2, 20);
+    map.writeUInt16LE(28, 22);
+    map.writeUInt32LE(4, 24);
+    map.writeInt32LE(200, 32);
+    map.writeInt32LE(100, 36);
+    map.writeInt32LE(2, 40);
+    map.writeInt32LE(2, 44);
+    map.set([pixel, 7, 255, 143], 48);
+    map.writeUInt16LE(8, 52);
+    map.writeUInt16LE(8, 54);
+    map.writeUInt32LE(8, 56);
+    map.writeInt32LE(x, 60);
+    map.writeInt32LE(y, 64);
+    return map;
+}
+
+test("resolves the robot's map position and segment and renders a marker", () => {
+    const map = parseRoborockMap(mapFixture(135));
+    assert.deepEqual(map.robot, { x: 0, y: 0, segmentId: 16 });
+    const data = renderRoborockMap(map);
+    const svg = Buffer.from(data.slice("data:image/svg+xml;base64,".length), "base64").toString();
+    assert.match(svg, /<circle /);
+    assert.match(svg, /viewBox="0 0 2 2"/);
+});
+
+test("does not invent a segment on unassigned or out-of-bounds pixels", () => {
+    assert.equal(parseRoborockMap(mapFixture(7)).robot.segmentId, null);
+    assert.equal(parseRoborockMap(mapFixture(255)).robot.segmentId, null);
+    assert.equal(parseRoborockMap(mapFixture(135, 4900)).robot, null);
+    assert.equal(parseRoborockMap(mapFixture(135, 5025)).robot.segmentId, 16);
+});
+
+test("rejects malformed or oversized maps", () => {
+    assert.throws(() => parseRoborockMap(Buffer.from("rr")), /header/);
+    const invalid = mapFixture(135);
+    invalid.writeInt32LE(5_000_000, 44);
+    assert.throws(() => parseRoborockMap(invalid), /dimensions/);
+    const truncated = mapFixture(135).subarray(0, 60);
+    assert.throws(() => parseRoborockMap(truncated), /length/);
+});

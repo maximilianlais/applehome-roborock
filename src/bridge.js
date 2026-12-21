@@ -5,6 +5,7 @@ import { ModeBase, OperationalState, PowerSource, RvcCleanMode, RvcOperationalSt
 import { RoboticVacuumCleanerDevice } from "@matter/main/devices";
 import { ServiceAreaServer } from "@matter/main/behaviors/service-area";
 import { logDebug, sanitizeDebugValue } from "./debug.js";
+import { parseRoborockMap, renderRoborockMap } from "./rrmap.js";
 import {
     buildAreas,
     getBatteryAttributes,
@@ -30,6 +31,9 @@ import { RoborockCloudClient } from "./roborock-cloud.js";
 const { version: adapterVersion } = createRequire(import.meta.url)("../package.json");
 const MAP_REFRESH_INTERVAL = 5 * 60_000;
 const MAP_RESTORE_DELAY = 60_000;
+const START_DISPLAY_TIMEOUT = 120_000;
+const START_DOCK_GRACE = 60_000;
+const LIVE_MAP_INTERVAL = 30_000;
 const IDLE_ROBOT_STATES = [3, 8, 100];
 
 export function matterSoftwareVersion(version) {
@@ -60,8 +64,17 @@ const DEFAULT_OPERATIONAL_STATES = [
 const MATTER_OPERATIONAL_STATE_NAMES = new Map(Object.entries(MatterOperationalState).map(([name, value]) => [value, name]));
 const MATTER_RUN_MODE_NAMES = new Map(Object.entries(MatterRunMode).map(([name, value]) => [value, name]));
 const MATTER_ERROR_STATE_NAMES = new Map(
-    Object.entries(OperationalState.ErrorState).map(([name, value]) => [value, name]),
+    Object.entries(RvcOperationalState.ErrorState).map(([name, value]) => [value, name]),
 );
+const ROBOROCK_ERROR_CODES = new Map([
+    [1, 2], [2, 65], [3, 65], [4, 2], [5, 2], [6, 2], [7, 65], [8, 65], [9, 66],
+    [10, 2], [11, 2], [12, 1], [13, 1], [14, 2], [15, 2], [16, 65], [17, 2], [18, 2],
+    [19, 64], [20, 2], [21, 2], [22, 64], [23, 64], [24, 1], [254, 67], [255, 2],
+]);
+const REFILL_DOCKS = new Set([
+    2, 3, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26,
+    27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 49,
+]);
 const ServiceAreaBase = ServiceAreaServer.withFeatures(
     ServiceArea.Feature.Maps,
     ServiceArea.Feature.ProgressReporting,
@@ -101,15 +114,40 @@ function matterSetupValues(config) {
     };
 }
 
-function operationalError(status, operationalState, runMode) {
-    const errorCode = Number(status?.error_code);
-    const state = Number(status?.state);
-    if (operationalState !== MatterOperationalState.ERROR && runMode === MatterRunMode.CLEANING) {
+function numberStatus(value) {
+    if (value == null || value === "") return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+}
+
+function operationalError(status, robotState, runMode, vacuumOnly, reportFaults) {
+    if (robotState !== MatterOperationalState.ERROR && runMode === MatterRunMode.CLEANING) {
         return OperationalState.ErrorState.NoError;
     }
-    return (Number.isFinite(errorCode) && errorCode !== 0) || state === 9 || state === 12
-        ? OperationalState.ErrorState.UnableToCompleteOperation
-        : OperationalState.ErrorState.NoError;
+    const dockError = numberStatus(status?.dock_error_status);
+    const shortage = numberStatus(status?.water_shortage_status);
+    const dockType = numberStatus(status?.dock_type);
+    const dss = numberStatus(status?.dss);
+    const hasTankWord = dss !== null && dss !== 0 && ![0, 1, 5].includes(dockType);
+    const cleanTank = hasTankWord ? (dss >> 2) & 3 : null;
+    const dirtyTank = hasTankWord ? (dss >> 4) & 3 : null;
+    const cleanEmpty = dockError === 38 || cleanTank === 1 ||
+        (cleanTank === null && shortage !== null && shortage !== 0 &&
+            !(REFILL_DOCKS.has(dockType) && dockError !== null && dockError !== 38));
+    const dirtyFull = dockError === 39 || dirtyTank === 1;
+    if (!vacuumOnly && cleanEmpty) return RvcOperationalState.ErrorState.WaterTankEmpty;
+    if (!vacuumOnly && dirtyFull) return RvcOperationalState.ErrorState.DirtyWaterTankFull;
+    const errorCode = numberStatus(status?.error_code);
+    if (errorCode === 38 || errorCode === 39) {
+        return dockError !== null || shortage !== null || cleanTank !== null || dirtyTank !== null ? 0 : null;
+    }
+    if (errorCode !== null && errorCode !== 0) {
+        return reportFaults ? ROBOROCK_ERROR_CODES.get(errorCode) ?? null : OperationalState.ErrorState.NoError;
+    }
+    if (errorCode === 0 || dockError !== null || shortage !== null || cleanTank !== null || dirtyTank !== null) {
+        return OperationalState.ErrorState.NoError;
+    }
+    return null;
 }
 
 function matterModes() {
@@ -129,6 +167,13 @@ export class RoborockMatterBridge {
         this.status = {};
         this.lastRobotOperationalState = null;
         this.lastRunMode = MatterRunMode.IDLE;
+        this.lastCleanMode = null;
+        this.hasLiveCleanMode = false;
+        this.selectedCleanMode = null;
+        this.cleanModePendingUntil = 0;
+        this.unknownErrorCodes = new Set();
+        this.pendingStartDisplay = null;
+        this.pendingStartTimer = null;
         this.lastDebugStatus = null;
         this.areas = [];
         this.maps = [];
@@ -138,6 +183,13 @@ export class RoborockMatterBridge {
         this.cloudDevice = null;
         this.statusPollTimer = null;
         this.mapRefreshTimer = null;
+        this.liveMapTimer = null;
+        this.liveMapPromise = null;
+        this.liveMap = null;
+        this.liveMapError = null;
+        this.liveMapFailures = 0;
+        this.liveMapNextAttempt = 0;
+        this.liveMapEpoch = 0;
         this.mapRefreshPromise = null;
         this.cleaningCommandRunning = false;
         this.restoreMapId = null;
@@ -223,13 +275,7 @@ export class RoborockMatterBridge {
             }
             await this.loadPendingMapRestores();
             this.status = { name: this.cloudDevice.name };
-            await this.cloudClient.connectMqtt(async (duid, status) => {
-                if (duid !== deviceId) {
-                    return;
-                }
-                this.status = { ...this.status, ...status };
-                await this.updateMatterState(this.status);
-            });
+            await this.cloudClient.connectMqtt((duid, status) => this.onDirectStatus(deviceId, duid, status));
             try {
                 await this.loadDirectAreas();
             } catch (error) {
@@ -244,6 +290,7 @@ export class RoborockMatterBridge {
             await this.pollDirectStatus();
             if (this.stopped) return;
             this.statusPollTimer = setInterval(() => void this.pollDirectStatus(), 15_000);
+            this.startLiveMapTimer();
             this.startMapRefreshTimer();
             this.adapter.log.info(
                 `Direct Roborock login ready for "${this.deviceName(deviceId)}". Pair it with Apple Home using the setup code printed by matter.js.`,
@@ -254,6 +301,141 @@ export class RoborockMatterBridge {
             await this.node?.close().catch(() => undefined);
             this.node = undefined;
         }
+    }
+
+    async onDirectStatus(deviceId, duid, status) {
+        if (duid !== deviceId) {
+            return;
+        }
+        const previousMap = this.activeMapNumber();
+        const wasTracking = this.isLiveMapTrackingActive();
+        this.status = { ...this.status, ...status };
+        await this.updateMatterState(this.status, { observedState: Object.hasOwn(status, "state") });
+        if (Object.hasOwn(status, "state") || Object.hasOwn(status, "map_status")) {
+            if (previousMap !== this.activeMapNumber() || wasTracking !== this.isLiveMapTrackingActive()) {
+                this.liveMapEpoch++;
+                this.liveMap = null;
+                this.liveMapNextAttempt = 0;
+                await this.updateLiveArea(null);
+            }
+            if (!this.isLiveMapTrackingActive()) {
+                await this.updateLiveArea(null);
+            } else {
+                void this.pollLiveMap();
+            }
+        }
+    }
+
+    isLiveMapTrackingActive() {
+        return getRobotOperationalState(this.status, this.lastRobotOperationalState) === MatterOperationalState.RUNNING;
+    }
+
+    activeMapNumber() {
+        const status = numberStatus(this.status.map_status);
+        return Number.isInteger(status) && status >= 0 && status < 250 ? status >> 2 : null;
+    }
+
+    startLiveMapTimer() {
+        if (!this.liveMapTimer && !this.stopped) {
+            this.liveMapTimer = setInterval(() => void this.pollLiveMap(), LIVE_MAP_INTERVAL);
+            this.liveMapTimer.unref();
+            void this.pollLiveMap();
+        }
+    }
+
+    async pollLiveMap() {
+        if (!this.cloudClient || !this.cloudDevice || !this.endpoint || this.liveMapPromise || !this.isLiveMapTrackingActive() ||
+            this.stopped || Date.now() < this.liveMapNextAttempt ||
+            this.mapRefreshPromise || this.cleaningCommandRunning) return;
+        try {
+            await this.fetchLiveMap();
+        } catch (error) {
+            this.adapter.log.warn(`Could not refresh the Roborock live map: ${error.message}`);
+        }
+    }
+
+    async fetchLiveMap() {
+        if (this.liveMapPromise) return this.liveMapPromise;
+        if (!this.cloudClient || !this.cloudDevice || this.stopped) {
+            throw new Error("Direct Roborock connection is not available.");
+        }
+        if (this.mapRefreshPromise || this.cleaningCommandRunning) {
+            throw new Error("The robot is switching maps or starting a cleaning job.");
+        }
+        const mapNumber = this.activeMapNumber();
+        const epoch = this.liveMapEpoch;
+        const run = async () => {
+            try {
+                const data = await this.cloudClient.request(this.cloudDevice, "get_map_v1", [], 10_000, { map: true });
+                const map = parseRoborockMap(data);
+                if (this.stopped || epoch !== this.liveMapEpoch || mapNumber !== this.activeMapNumber()) {
+                    throw new Error("The active map changed while the map was being received.");
+                }
+                this.liveMap = { map, mapNumber, receivedAt: Date.now() };
+                this.liveMapError = null;
+                this.liveMapFailures = 0;
+                this.liveMapNextAttempt = Date.now() + LIVE_MAP_INTERVAL;
+                await this.updateLiveArea(map);
+                return map;
+            } catch (error) {
+                this.liveMap = null;
+                this.liveMapError = error.message;
+                if (epoch !== this.liveMapEpoch || mapNumber !== this.activeMapNumber()) {
+                    this.liveMapNextAttempt = 0;
+                } else {
+                    this.liveMapFailures++;
+                    this.liveMapNextAttempt = Date.now() + Math.min(600_000, LIVE_MAP_INTERVAL * 2 ** Math.min(this.liveMapFailures - 1, 5));
+                }
+                if (!this.stopped) await this.updateLiveArea(null);
+                throw error;
+            }
+        };
+        this.liveMapPromise = run().finally(() => { this.liveMapPromise = null; });
+        return this.liveMapPromise;
+    }
+
+    async updateLiveArea(map) {
+        if (!this.endpoint?.act || this.stopped) return;
+        const mapNumber = this.activeMapNumber();
+        const segmentId = map?.robot?.segmentId;
+        const matches = this.isLiveMapTrackingActive() && mapNumber !== null && segmentId != null
+            ? this.areas.filter(area => area.mapId === mapNumber && area.segmentId === segmentId)
+            : [];
+        const areaId = matches.length === 1 ? matches[0].areaId : null;
+        await this.endpoint.act(async agent => {
+            const behavior = agent.get(RoborockServiceAreaServer);
+            await agent.context.transaction.begin();
+            await agent.context.transaction.addResources(behavior);
+            const state = behavior.state;
+            const supported = areaId !== null && state.supportedAreas.some(area => area.areaId === areaId);
+            const currentArea = supported && this.isLiveMapTrackingActive() && this.activeMapNumber() === mapNumber
+                ? areaId : null;
+            if (state.currentArea !== currentArea) state.currentArea = currentArea;
+            const progress = state.progress.map(entry => ({
+                ...entry,
+                status: entry.areaId === currentArea ? ServiceArea.OperationalStatus.Operating
+                    : entry.status === ServiceArea.OperationalStatus.Operating ? ServiceArea.OperationalStatus.Pending
+                        : entry.status,
+            }));
+            if (JSON.stringify(progress) !== JSON.stringify(state.progress)) state.progress = progress;
+        });
+    }
+
+    async getLiveMapImage() {
+        try {
+            return renderRoborockMap(await this.fetchLiveMap());
+        } catch (error) {
+            this.liveMapError = error.message;
+            throw error;
+        }
+    }
+
+    getLiveMapStatus() {
+        if (this.liveMapError) return `Map unavailable: ${this.liveMapError}`;
+        if (!this.liveMap) return "No live map received yet.";
+        const { map, mapNumber, receivedAt } = this.liveMap;
+        const room = this.areas.find(area => area.mapId === mapNumber && area.segmentId === map.robot?.segmentId);
+        return `Map ${mapNumber ?? "unknown"}; robot: ${room?.name ?? "room unknown"}; updated: ${new Date(receivedAt).toISOString()}`;
     }
 
     async pollDirectStatus() {
@@ -474,6 +656,11 @@ export class RoborockMatterBridge {
             "charge_status",
             "fan_power",
             "water_box_mode",
+            "water_box_custom_mode",
+            "dock_error_status",
+            "water_shortage_status",
+            "dock_type",
+            "dss",
             "map_status",
             "clean_percent",
             "cleaning_info",
@@ -654,12 +841,20 @@ export class RoborockMatterBridge {
         );
         const { supportedAreas, supportedMaps } = getMatterAreasAndMaps(this.areas, this.maps);
         const { operationalState, runMode } = this.resolveMatterStatus(this.status);
+        const cleanMode = this.resolveCleanMode(this.status, runMode);
+        const error = this.getOperationalError(this.status, runMode);
         this.endpoint = await this.node.add(endpointType, {
             id: "roborock-vacuum",
             rvcOperationalState: {
-                operationalStateList: DEFAULT_OPERATIONAL_STATES.map(operationalStateId => ({ operationalStateId })),
-                operationalState,
-                operationalError: { errorStateId: operationalError(this.status, operationalState, runMode) },
+                operationalStateList: DEFAULT_OPERATIONAL_STATES.filter(state =>
+                    (this.config.extendedOperationalStates !== false ||
+                        ![MatterOperationalState.SEEKING_CHARGER, MatterOperationalState.EMPTYING_DUST_BIN,
+                            MatterOperationalState.CLEANING_MOP, MatterOperationalState.UPDATING_MAPS].includes(state)) &&
+                    (this.config.chargingDockedStates !== false ||
+                        ![MatterOperationalState.CHARGING, MatterOperationalState.DOCKED].includes(state)),
+                ).map(operationalStateId => ({ operationalStateId })),
+                operationalState: error ? MatterOperationalState.ERROR : operationalState,
+                operationalError: { errorStateId: error ?? OperationalState.ErrorState.NoError },
             },
             rvcRunMode: {
                 supportedModes: [
@@ -678,7 +873,7 @@ export class RoborockMatterBridge {
             },
             rvcCleanMode: {
                 supportedModes: matterModes(),
-                currentMode: getCleanModeIndex(this.status),
+                currentMode: cleanMode,
             },
             serviceArea: {
                 supportedAreas,
@@ -695,11 +890,13 @@ export class RoborockMatterBridge {
         this.endpoint.eventsOf(RoborockOperationalStateServer).pauseTriggered.on(async () => {
             this.logMatterCommand("RVC OperationalState.Pause", [{ method: "app_pause", params: [] }]);
             await this.sendCommand("app_pause");
+            this.clearStartDisplay();
         });
         this.endpoint.eventsOf(RoborockOperationalStateServer).resumeTriggered.on(() => this.resumeCleaning());
         this.endpoint.eventsOf(RoborockOperationalStateServer).goHomeTriggered.on(async () => {
             this.logMatterCommand("RVC OperationalState.GoHome", [{ method: "app_charge", params: [] }]);
             await this.sendCommand("app_charge");
+            this.clearStartDisplay();
         });
         this.endpoint.eventsOf(RoborockRunModeServer).modeSelected.on(mode => this.handleRunMode(mode));
         this.endpoint.eventsOf(RoborockCleanModeServer).modeSelected.on(mode => this.handleCleanMode(mode));
@@ -710,7 +907,9 @@ export class RoborockMatterBridge {
             return;
         }
         const key = id.slice(this.statusPrefix.length);
-        if (!["state", "error_code", "battery", "charge_status", "fan_power", "water_box_mode", "map_status", "clean_percent", "cleaning_info", "in_cleaning"].includes(key)) {
+        if (!["state", "error_code", "battery", "charge_status", "fan_power", "water_box_mode",
+            "water_box_custom_mode", "dock_error_status", "water_shortage_status", "dock_type", "dss",
+            "map_status", "clean_percent", "cleaning_info", "in_cleaning"].includes(key)) {
             logDebug(this.adapter, this.config, "Roborock adapter status", {
                 field: key,
                 value: state.val,
@@ -720,7 +919,7 @@ export class RoborockMatterBridge {
         }
         this.status[key] = state.val;
         try {
-            await this.updateMatterState(this.status);
+            await this.updateMatterState(this.status, { observedState: key === "state" });
         } catch (error) {
             this.adapter.log.warn(`Could not update Matter vacuum state: ${error}`);
         }
@@ -728,7 +927,11 @@ export class RoborockMatterBridge {
 
     resolveMatterStatus(status) {
         const previousState = this.lastRobotOperationalState;
-        const operationalState = getOperationalState(status, previousState);
+        const operationalState = getOperationalState(status, previousState, this.config.chargedBatteryThreshold, {
+            extendedStates: this.config.extendedOperationalStates,
+            chargingStates: this.config.chargingDockedStates,
+            faultReporting: this.config.faultReporting,
+        });
         const runMode = getRunMode(status, this.lastRunMode, previousState);
         if (remembersRobotState(status)) {
             this.lastRobotOperationalState = getRobotOperationalState(status, previousState);
@@ -737,31 +940,96 @@ export class RoborockMatterBridge {
         return { operationalState, runMode };
     }
 
-    async updateMatterState(status) {
-        const { operationalState, runMode } = this.resolveMatterStatus(status);
-        this.logDebugStatus(status, operationalState, runMode);
+    resolveCleanMode(status, runMode) {
+        const robotState = getRobotOperationalState(status, this.lastRobotOperationalState);
+        const active = runMode === MatterRunMode.CLEANING &&
+            [MatterOperationalState.RUNNING, MatterOperationalState.PAUSED].includes(robotState);
+        const hasLiveMode = numberStatus(status.fan_power) !== null ||
+            numberStatus(status.water_box_mode ?? status.water_box_custom_mode) !== null;
+        const live = hasLiveMode ? getCleanModeIndex(status) : null;
+        if (this.cleanModePendingUntil && active) {
+            if (this.cleanModePendingUntil === Infinity) {
+                this.cleanModePendingUntil = Date.now() + START_DISPLAY_TIMEOUT;
+            }
+            if (live === this.selectedCleanMode ||
+                this.selectedCleanMode === 0 && live >= 3 && live <= 6 ||
+                Date.now() >= this.cleanModePendingUntil) {
+                this.cleanModePendingUntil = 0;
+            } else {
+                return this.selectedCleanMode;
+            }
+        }
+        if (live !== null && (active || (!this.hasLiveCleanMode && this.selectedCleanMode === null))) {
+            this.lastCleanMode = live;
+            this.hasLiveCleanMode = true;
+        }
+        if (this.lastCleanMode === null) this.lastCleanMode = live ?? 0;
+        return active ? this.lastCleanMode : this.selectedCleanMode ?? this.lastCleanMode;
+    }
+
+    getOperationalError(status, runMode) {
+        if (this.config.faultAttribute === false) return null;
+        const robotState = getRobotOperationalState(status, this.lastRobotOperationalState);
+        const vacuumOnly = this.selectedCleanMode !== null && ![1, 2].includes(this.selectedCleanMode);
+        const code = numberStatus(status?.error_code);
+        if (this.config.faultReporting !== false && code !== null && code !== 0 &&
+            code !== 38 && code !== 39 && !ROBOROCK_ERROR_CODES.has(code) && !this.unknownErrorCodes.has(code)) {
+            this.unknownErrorCodes.add(code);
+            this.adapter.log?.warn?.(`Unknown Roborock error code ${code}; no Matter error mapping is available.`);
+        }
+        return operationalError(status, robotState, runMode, vacuumOnly, this.config.faultReporting !== false);
+    }
+
+    async updateMatterState(status, { observedState = false } = {}) {
+        let { operationalState, runMode } = this.resolveMatterStatus(status);
+        const pending = this.pendingStartDisplay;
+        if (pending && observedState) {
+            const rawState = Number(status.state);
+            const robotState = getRobotOperationalState(status, this.lastRobotOperationalState);
+            if (robotState === MatterOperationalState.RUNNING) {
+                this.clearStartDisplay();
+            } else if (robotState === MatterOperationalState.ERROR) {
+                this.clearStartDisplay();
+            } else if (rawState !== 1 &&
+                !([8, 100].includes(rawState) && Date.now() - pending.startedAt < START_DOCK_GRACE) &&
+                ++pending.contradictions >= 2) {
+                this.clearStartDisplay();
+            }
+        }
+        if (this.pendingStartDisplay) {
+            operationalState = MatterOperationalState.RUNNING;
+            runMode = MatterRunMode.CLEANING;
+            this.lastRunMode = runMode;
+        }
+        const cleanMode = this.resolveCleanMode(status, runMode);
+        const error = this.getOperationalError(status, runMode);
+        const previousError = this.endpoint?.stateOf?.(RoborockOperationalStateServer)?.operationalError?.errorStateId;
+        if ((error !== null && error !== OperationalState.ErrorState.NoError) ||
+            (error === null && previousError && operationalState !== MatterOperationalState.RUNNING)) {
+            operationalState = MatterOperationalState.ERROR;
+        }
+        this.logDebugStatus(status, operationalState, runMode, cleanMode, error);
         if (!this.endpoint) {
             return;
         }
         await this.endpoint.setStateOf(RoborockOperationalStateServer, {
             operationalState,
-            operationalError: { errorStateId: operationalError(status, operationalState, runMode) },
+            ...(error === null ? {} : { operationalError: { errorStateId: error } }),
         });
         await this.endpoint.setStateOf(RoborockRunModeServer, {
             currentMode: runMode,
         });
         await this.endpoint.setStateOf(RoborockCleanModeServer, {
-            currentMode: getCleanModeIndex(status),
+            currentMode: cleanMode,
         });
         await this.endpoint.setStateOf(PowerSourceServer, getBatteryAttributes(status));
     }
 
-    logDebugStatus(status, operationalState, runMode) {
+    logDebugStatus(status, operationalState, runMode, cleanMode, matterErrorState) {
         if (this.config.debugMode !== true || typeof this.adapter.log?.info !== "function") {
             return;
         }
         const matterBattery = getBatteryAttributes(status);
-        const matterErrorState = operationalError(status, operationalState, runMode);
         const rawChargeStatus = status.charge_status == null || status.charge_status === ""
             ? NaN
             : Number(status.charge_status);
@@ -774,11 +1042,12 @@ export class RoborockMatterBridge {
         const snapshot = {
             roborockStatus: status,
             matterOperationalState: operationalState,
+            matterStartStateTemporary: this.pendingStartDisplay !== null,
             matterOperationalStateName: MATTER_OPERATIONAL_STATE_NAMES.get(operationalState) ?? "Unknown",
             matterRunMode: runMode,
             matterRunModeName: MATTER_RUN_MODE_NAMES.get(runMode) ?? "Unknown",
-            matterCleanMode: getCleanModeIndex(status),
-            matterCleanModeName: VACUUM_MODES[getCleanModeIndex(status)]?.label ?? "Unknown",
+            matterCleanMode: cleanMode,
+            matterCleanModeName: VACUUM_MODES[cleanMode]?.label ?? "Unknown",
             roborockBatteryPercent: status.battery ?? null,
             roborockChargeStatus: status.charge_status ?? null,
             roborockChargeStatusLabel: !Number.isFinite(rawChargeStatus)
@@ -809,17 +1078,46 @@ export class RoborockMatterBridge {
         });
     }
 
+    clearStartDisplay() {
+        clearTimeout(this.pendingStartTimer);
+        this.pendingStartTimer = null;
+        this.pendingStartDisplay = null;
+    }
+
+    startDisplay() {
+        this.clearStartDisplay();
+        const pending = { startedAt: Date.now(), contradictions: 0 };
+        this.pendingStartDisplay = pending;
+        const publish = () => {
+            if (!this.stopped && this.pendingStartDisplay === pending) {
+                void this.updateMatterState(this.status).catch(error =>
+                    this.adapter.log.warn(`Could not update temporary Matter start state: ${error}`));
+            }
+        };
+        setImmediate(publish);
+        this.pendingStartTimer = setTimeout(() => {
+            if (this.pendingStartDisplay !== pending) return;
+            this.clearStartDisplay();
+            if (!this.stopped) {
+                void this.updateMatterState(this.status).catch(error =>
+                    this.adapter.log.warn(`Could not restore Matter state after start: ${error}`));
+            }
+        }, START_DISPLAY_TIMEOUT);
+        this.pendingStartTimer.unref();
+    }
+
     async handleRunMode(mode) {
         if (mode === MatterRunMode.IDLE) {
             this.logMatterCommand("RVC RunMode.ChangeToMode(Idle)", [{ method: "app_stop", params: [] }]);
             await this.sendCommand("app_stop");
+            this.clearStartDisplay();
             return;
         }
         if (mode !== MatterRunMode.CLEANING) {
             return;
         }
         await this.runCleaningCommand(async () => {
-            await this.startSelectedCleaning();
+            return this.startSelectedCleaning();
         });
     }
 
@@ -835,7 +1133,7 @@ export class RoborockMatterBridge {
             await this.sendCommand("app_start");
             return;
         }
-        await this.startRoomCleaning(areaSelection, matterCommand);
+        return this.startRoomCleaning(areaSelection, matterCommand);
     }
 
     async runCleaningCommand(command) {
@@ -851,7 +1149,10 @@ export class RoborockMatterBridge {
         }
         this.cleaningCommandRunning = true;
         try {
-            await command();
+            const sent = await command();
+            if (!this.stopped && sent !== false && getRobotOperationalState(this.status) !== MatterOperationalState.RUNNING) {
+                this.startDisplay();
+            }
         } catch (error) {
             this.adapter.log.warn(`Roborock cleaning command failed: ${error}`);
             throw error;
@@ -884,7 +1185,7 @@ export class RoborockMatterBridge {
             const mapObject = await this.adapter.getForeignObjectAsync(mapState);
             if (!mapObject) {
                 this.adapter.log.warn(`Cannot switch to map ${selection.mapId}; this Roborock device has no map-load command.`);
-                return;
+                return false;
             }
             logDebug(this.adapter, this.config, "Roborock adapter command requested", {
                 state: mapState,
@@ -894,7 +1195,7 @@ export class RoborockMatterBridge {
             const switched = await this.waitForMap(selection.mapId);
             if (!switched) {
                 this.adapter.log.warn(`Roborock did not confirm switching to map ${selection.mapId}; room cleaning was not started.`);
-                return;
+                return false;
             }
         }
 
@@ -947,12 +1248,18 @@ export class RoborockMatterBridge {
             await this.cloudClient.sendRequest(this.cloudDevice, "set_custom_mode", [command.fan_power]);
             await this.cloudClient.sendRequest(this.cloudDevice, "set_water_box_custom_mode", [command.water_box_mode]);
             await this.cloudClient.sendRequest(this.cloudDevice, "set_mop_mode", [command.mop_mode]);
-            return;
+        } else {
+            await this.adapter.setForeignStateAsync(`${this.deviceRoot}.commands.set_clean_motor_mode`, {
+                val: payload,
+                ack: false,
+            });
         }
-        await this.adapter.setForeignStateAsync(`${this.deviceRoot}.commands.set_clean_motor_mode`, {
-            val: payload,
-            ack: false,
-        });
+        this.selectedCleanMode = mode;
+        this.lastCleanMode = mode;
+        const robotState = getRobotOperationalState(this.status, this.lastRobotOperationalState);
+        this.cleanModePendingUntil = [MatterOperationalState.RUNNING, MatterOperationalState.PAUSED].includes(robotState)
+            ? Date.now() + START_DISPLAY_TIMEOUT
+            : Infinity;
     }
 
     async resumeCleaning() {
@@ -963,8 +1270,7 @@ export class RoborockMatterBridge {
             }
             if ([8, 100].includes(Number(this.status.state)) &&
                 (inCleaning === 0 || inCleaning === "0")) {
-                await this.startSelectedCleaning("RVC OperationalState.Resume");
-                return;
+                return this.startSelectedCleaning("RVC OperationalState.Resume");
             }
             const selected = this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas;
             const selection = groupSelectedAreas(selected, this.areas);
@@ -996,6 +1302,7 @@ export class RoborockMatterBridge {
 
     async stop(callback) {
         this.stopped = true;
+        this.clearStartDisplay();
         if (this.statusPollTimer) {
             clearInterval(this.statusPollTimer);
             this.statusPollTimer = null;
@@ -1003,6 +1310,10 @@ export class RoborockMatterBridge {
         if (this.mapRefreshTimer) {
             clearInterval(this.mapRefreshTimer);
             this.mapRefreshTimer = null;
+        }
+        if (this.liveMapTimer) {
+            clearInterval(this.liveMapTimer);
+            this.liveMapTimer = null;
         }
         try {
             await this.mapRefreshPromise;
