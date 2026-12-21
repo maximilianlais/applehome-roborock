@@ -39,7 +39,7 @@ Für Diagnoseausgaben den Schalter `Enable debug logging` auf der Einstellungsse
 
 Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und Reinigungsstatus, Start/Stopp, Pause/Fortsetzen, Rückkehr zur Ladestation, Reinigungsmodi und Akkustatus bereit. Wenn der Roborock-Adapter Raumzustände angelegt hat, können auch Karten und Räume ausgewählt werden. Die Raumliste basiert auf den booleschen Zuständen `Devices.<DUID>.floors.<mapId>.<segmentId>`.
 
-Bei direkter Anmeldung zeigt der Tab `Map` nach einem Klick die aktuelle Roborock-V1-Karte mit der Roboterposition als rotem Punkt. Zum Aktualisieren den Tab erneut öffnen. Die Karte enthält private Grundrissdaten und wird nicht dauerhaft gespeichert.
+Bei direkter Anmeldung zeigt der Tab `Map` nach einem Klick die aktuelle Roborock-V1-Karte vertikal gespiegelt mit der Roboterposition als rotem Punkt. Zum Aktualisieren den Tab erneut öffnen. Die Karte enthält private Grundrissdaten und wird nicht dauerhaft gespeichert.
 
 Antwortet der Roboter mit `retry`, wiederholt die Bridge den Kartenabruf bis zu zweimal. Bleibt die Meldung bestehen, die Netzwerkverbindung des Roboters prüfen und den Abruf später erneut versuchen.
 
@@ -107,7 +107,7 @@ For diagnostics, enable `Enable debug logging` on the `Debug` settings page, sav
 
 The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes and battery status. When the Roborock adapter has created room states, maps and rooms can also be selected. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
 
-With direct login, click the `Map` tab's image control to fetch the current Roborock V1 map; a red dot marks the robot. Reopen the tab to refresh. Map images contain private floor-plan data and are not stored persistently.
+With direct login, click the `Map` tab's image control to fetch the current Roborock V1 map, mirrored vertically; a red dot marks the robot. Reopen the tab to refresh. Map images contain private floor-plan data and are not stored persistently.
 
 When the robot answers `retry`, the bridge retries the map request up to twice. If it continues, check the robot's network connection and try again later.
 

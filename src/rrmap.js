@@ -94,6 +94,6 @@ export function renderRoborockMap(map) {
     const marker = map.robot
         ? `<circle cx="${map.robot.x + 0.5}" cy="${map.robot.y + 0.5}" r="2" fill="#e33" stroke="#fff" stroke-width=".5"/>`
         : "";
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${map.width} ${map.height}" shape-rendering="crispEdges">${shapes}${marker}</svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${map.width} ${map.height}" shape-rendering="crispEdges"><g transform="translate(0 ${map.height}) scale(1 -1)">${shapes}${marker}</g></svg>`;
     return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }

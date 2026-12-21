@@ -32,6 +32,16 @@ test("resolves the robot's map position and segment and renders a marker", () =>
     assert.match(svg, /viewBox="0 0 2 2"/);
 });
 
+test("mirrors the displayed map and robot marker vertically without changing room identification", () => {
+    const fixture = mapFixture(135);
+    fixture.writeInt32LE(4, 40);
+    fixture.writeInt32LE(1, 44);
+    const map = parseRoborockMap(fixture);
+    const svg = Buffer.from(renderRoborockMap(map).split(",")[1], "base64").toString();
+    assert.match(svg, /<g transform="translate\(0 4\) scale\(1 -1\)">.*<path .*<circle cx="0\.5" cy="0\.5".*<\/g>/);
+    assert.deepEqual(map.robot, { x: 0, y: 0, segmentId: 16 });
+});
+
 test("does not invent a segment on unassigned or out-of-bounds pixels", () => {
     assert.equal(parseRoborockMap(mapFixture(7)).robot.segmentId, null);
     assert.equal(parseRoborockMap(mapFixture(255)).robot.segmentId, null);
