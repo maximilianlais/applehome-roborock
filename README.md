@@ -49,7 +49,9 @@ Karten und Räume werden alle fünf Minuten bei ruhendem Roboter aktualisiert un
 Wenn die Raumliste leer bleibt, zeigt das ioBroker-Protokoll Fehler beim Raumabruf und bei direkter Anmeldung die Anzahl geladener Räume und Karten. Bei einem Fehler einer einzelnen Karte werden die erfolgreich gelesenen Karten trotzdem bereitgestellt, sofern der ursprüngliche Kartenstand sicher wiederhergestellt werden konnte.
 Bei einem Zeitlimit einer bestätigten Roborock-Abfrage nennt das Protokoll zusätzlich die währenddessen eingegangenen MQTT-Nachrichten und die für das Gerät lesbaren Nachrichten; deren Inhalte werden dabei nicht protokolliert.
 
-Status- und Fehlercodes werden in Matter-Zustände übersetzt; unbekannte Roborock-Zustände werden als gestoppt gemeldet. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung.
+Die Roborock-Betriebszustände werden entsprechend der Standardzuordnung des Referenzprojekts nach Matter übersetzt. Für einige Tätigkeiten ohne eigenen Matter-Zustand bleibt der letzte bekannte Zustand bestehen; bei anderen unbekannten Zuständen entscheidet `charge_status` zwischen Laden und gestoppt. Auch Zustand 1 (Start) nutzt diesen Rückfall. Rückfahrt und Stationsarbeiten behalten den vorherigen Reinigungsmodus. Bei Ladezuständen entscheidet der Akkustand ab 100 % über „angedockt“ statt „ladend“, wie im Referenzprojekt. Der separate Akku-Ladestatus berücksichtigt weiterhin `charge_status` und kann daher abweichen.
+
+Fehlerzustände und nicht verschwindende Roborock-Fehlercodes werden weiterhin allgemein als Betriebsfehler gemeldet, außer während einer laufenden Reinigung. Die ausführliche Fehler- und Tankdiagnose sowie die vorübergehende Startanzeige des Referenzprojekts sind nicht übernommen. Für den S7 MaxV stehen die Reinigungsmodi Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo und Max zur Verfügung.
 
 ### Hinweise
 
@@ -105,7 +107,9 @@ Maps and rooms are refreshed every five minutes while the robot is idle and publ
 If the room list remains empty, the ioBroker log reports room-fetch errors and, with direct login, how many rooms and maps were loaded. If one map fails, successfully loaded maps are still published provided the original map was safely restored.
 When a confirmed Roborock request times out, the log also reports the MQTT messages received while waiting and those decoded for the device; their contents are not logged.
 
-Status and error codes are translated to Matter states; unknown Roborock states are reported as stopped. S7 MaxV cleaning modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
+Roborock operational states follow the reference project's default Matter mapping. Activities without a matching Matter state retain the last known state; for other unknown states, `charge_status` selects charging or stopped. State 1 (starting) also uses this fallback. Return trips and dock activities retain the previous run mode. For charging states, the battery level selects docked at 100% and charging below it, as in the reference. The separate battery charge attribute still uses `charge_status` and can therefore differ.
+
+Error states and persistent Roborock error codes are still reported as a generic operational error, except during an active cleaning run. The reference project's detailed error and tank diagnostics and its temporary start indication are not implemented. S7 MaxV cleaning modes are exposed as Vacuum, Mop, Vacuum + Mop, Quiet, Balanced, Turbo and Max.
 
 ### Notes
 

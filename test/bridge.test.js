@@ -5,7 +5,7 @@ import { OperationalState, ServiceArea } from "@matter/main/clusters";
 import { Crypto, Entropy, Environment, MockCrypto, MockStorageService, Network, NetworkSimulator, ServerNode } from "@matter/main";
 import { OnOffLightDevice } from "@matter/main/devices";
 import { getMatterAreasAndMaps, MatterRunMode } from "../src/roborock.js";
-import { RoborockOperationalStateServer } from "../src/rvc-behaviors.js";
+import { RoborockOperationalStateServer, RoborockRunModeServer } from "../src/rvc-behaviors.js";
 
 test("provides the Matter QR code and reports active controller sessions", () => {
     const bridge = new RoborockMatterBridge({
@@ -112,6 +112,28 @@ test("publishes an operational error for error states without an error code", as
 
     assert.equal(writes[0].state.operationalState, 3);
     assert.equal(writes[0].state.operationalError.errorStateId, OperationalState.ErrorState.UnableToCompleteOperation);
+});
+
+test("retains the last state before endpoint startup and the run across dock activities", async () => {
+    const bridge = new RoborockMatterBridge({ config: {} });
+    await bridge.updateMatterState({ state: 5 });
+    const writes = [];
+    bridge.endpoint = { setStateOf: async (behavior, state) => writes.push(state) };
+
+    await bridge.updateMatterState({ state: 33 });
+    assert.equal(writes[0].operationalState, 1);
+    assert.equal(writes[1].currentMode, MatterRunMode.CLEANING);
+    writes.length = 0;
+    await bridge.updateMatterState({ state: 23 });
+    assert.equal(writes[0].operationalState, 68);
+    assert.equal(writes[1].currentMode, MatterRunMode.CLEANING);
+    writes.length = 0;
+    await bridge.updateMatterState({ state: 100, battery: 100 });
+    assert.equal(writes[0].operationalState, 66);
+    assert.equal(writes[1].currentMode, MatterRunMode.IDLE);
+    writes.length = 0;
+    await bridge.updateMatterState({ state: 22 });
+    assert.equal(writes[1].currentMode, MatterRunMode.IDLE);
 });
 
 test("status updates do not reset room progress without evidence", async () => {
@@ -570,6 +592,17 @@ test("starts the vacuum endpoint without rooms and publishes rooms later", async
         const response = await bridge.endpoint.act(agent => agent.get(RoborockOperationalStateServer).resume());
         assert.equal(response.commandResponseState.errorStateId, OperationalState.ErrorState.NoError);
         assert.deepEqual(calls.at(-1), ["app_segment_clean", [{ segments: [16], repeat: 1 }]]);
+        await bridge.updateMatterState({ state: 5, error_code: 38 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 1);
+        assert.equal(bridge.endpoint.stateOf(RoborockRunModeServer).currentMode, MatterRunMode.CLEANING);
+        await bridge.updateMatterState({ state: 23, error_code: 0 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 68);
+        assert.equal(bridge.endpoint.stateOf(RoborockRunModeServer).currentMode, MatterRunMode.CLEANING);
+        await bridge.updateMatterState({ state: 12, error_code: 7 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 3);
+        assert.equal(bridge.endpoint.stateOf(RoborockRunModeServer).currentMode, MatterRunMode.CLEANING);
+        await bridge.updateMatterState({ state: 5, error_code: 0 });
+        assert.equal(bridge.endpoint.stateOf(RoborockOperationalStateServer).operationalState, 1);
     } finally {
         ServerNode.create = createNode;
         await bridge.node?.close();

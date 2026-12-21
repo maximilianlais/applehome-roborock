@@ -11,9 +11,12 @@ import {
     getModeCommand,
     getMatterAreasAndMaps,
     getOperationalState,
+    getRobotOperationalState,
     getRunMode,
     groupSelectedAreas,
+    MatterOperationalState,
     MatterRunMode,
+    remembersRobotState,
     VACUUM_MODES,
 } from "./roborock.js";
 import {
@@ -92,9 +95,12 @@ function matterSetupValues(config) {
     };
 }
 
-function operationalError(status) {
+function operationalError(status, operationalState, runMode) {
     const errorCode = Number(status?.error_code);
     const state = Number(status?.state);
+    if (operationalState !== MatterOperationalState.ERROR && runMode === MatterRunMode.CLEANING) {
+        return OperationalState.ErrorState.NoError;
+    }
     return (Number.isFinite(errorCode) && errorCode !== 0) || state === 9 || state === 12
         ? OperationalState.ErrorState.UnableToCompleteOperation
         : OperationalState.ErrorState.NoError;
@@ -115,6 +121,8 @@ export class RoborockMatterBridge {
         this.endpoint = undefined;
         this.deviceRoot = "";
         this.status = {};
+        this.lastRobotOperationalState = null;
+        this.lastRunMode = MatterRunMode.IDLE;
         this.areas = [];
         this.maps = [];
         this.stopped = false;
@@ -638,12 +646,13 @@ export class RoborockMatterBridge {
             PowerSourceServer.withFeatures(PowerSource.Feature.Battery, PowerSource.Feature.Rechargeable),
         );
         const { supportedAreas, supportedMaps } = getMatterAreasAndMaps(this.areas, this.maps);
+        const { operationalState, runMode } = this.resolveMatterStatus(this.status);
         this.endpoint = await this.node.add(endpointType, {
             id: "roborock-vacuum",
             rvcOperationalState: {
                 operationalStateList: DEFAULT_OPERATIONAL_STATES.map(operationalStateId => ({ operationalStateId })),
-                operationalState: getOperationalState(this.status),
-                operationalError: { errorStateId: operationalError(this.status) },
+                operationalState,
+                operationalError: { errorStateId: operationalError(this.status, operationalState, runMode) },
             },
             rvcRunMode: {
                 supportedModes: [
@@ -658,7 +667,7 @@ export class RoborockMatterBridge {
                         modeTags: [{ value: RvcRunMode.ModeTag.Cleaning }],
                     },
                 ],
-                currentMode: getRunMode(this.status),
+                currentMode: runMode,
             },
             rvcCleanMode: {
                 supportedModes: matterModes(),
@@ -699,17 +708,28 @@ export class RoborockMatterBridge {
         }
     }
 
+    resolveMatterStatus(status) {
+        const previousState = this.lastRobotOperationalState;
+        const operationalState = getOperationalState(status, previousState);
+        const runMode = getRunMode(status, this.lastRunMode, previousState);
+        if (remembersRobotState(status)) {
+            this.lastRobotOperationalState = getRobotOperationalState(status, previousState);
+        }
+        this.lastRunMode = runMode;
+        return { operationalState, runMode };
+    }
+
     async updateMatterState(status) {
+        const { operationalState, runMode } = this.resolveMatterStatus(status);
         if (!this.endpoint) {
             return;
         }
-        const operationalState = getOperationalState(status);
         await this.endpoint.setStateOf(RoborockOperationalStateServer, {
             operationalState,
-            operationalError: { errorStateId: operationalError(status) },
+            operationalError: { errorStateId: operationalError(status, operationalState, runMode) },
         });
         await this.endpoint.setStateOf(RoborockRunModeServer, {
-            currentMode: getRunMode(status),
+            currentMode: runMode,
         });
         await this.endpoint.setStateOf(RoborockCleanModeServer, {
             currentMode: getCleanModeIndex(status),

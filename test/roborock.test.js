@@ -29,9 +29,10 @@ test("maps the S7 MaxV Ultra status, battery and run state to Matter", () => {
     });
 });
 
-test("maps cleaning, pause, return-to-dock and unknown errors", () => {
-    assert.equal(getOperationalState({ state: 1, error_code: 0 }), MatterOperationalState.RUNNING);
-    assert.equal(getRunMode({ state: 1 }), MatterRunMode.CLEANING);
+test("maps cleaning, pause, return-to-dock and errors", () => {
+    assert.equal(getOperationalState({ state: 1, error_code: 0 }), MatterOperationalState.STOPPED);
+    assert.equal(getOperationalState({ state: 1, charge_status: 1 }), MatterOperationalState.CHARGING);
+    assert.equal(getRunMode({ state: 1 }), MatterRunMode.IDLE);
     assert.equal(getOperationalState({ state: 5, error_code: 0 }), MatterOperationalState.RUNNING);
     assert.equal(getRunMode({ state: 5 }), MatterRunMode.CLEANING);
     assert.equal(getOperationalState({ state: 10, error_code: 0 }), MatterOperationalState.PAUSED);
@@ -41,7 +42,28 @@ test("maps cleaning, pause, return-to-dock and unknown errors", () => {
     assert.equal(getOperationalState({ state: 23, error_code: 0 }), MatterOperationalState.CLEANING_MOP);
     assert.equal(getOperationalState({ state: 29, error_code: 0 }), MatterOperationalState.UPDATING_MAPS);
     assert.equal(getOperationalState({ state: 5, error_code: "0" }), MatterOperationalState.RUNNING);
-    assert.equal(getOperationalState({ state: 5, error_code: 7 }), MatterOperationalState.ERROR);
+    assert.equal(getOperationalState({ state: 5, error_code: 7 }), MatterOperationalState.RUNNING);
+});
+
+test("maps mopping and preserves named states for unmapped activities", () => {
+    for (let state = 6301; state <= 6309; state++) {
+        assert.equal(getOperationalState({ state }), MatterOperationalState.RUNNING);
+    }
+    assert.equal(getOperationalState({ state: 6310 }), MatterOperationalState.SEEKING_CHARGER);
+    for (const state of [28, 30, 32, 33, 34]) {
+        assert.equal(getOperationalState({ state }, MatterOperationalState.RUNNING), MatterOperationalState.RUNNING);
+        assert.equal(getOperationalState({ state, charge_status: 1 }), MatterOperationalState.CHARGING);
+    }
+    assert.equal(getOperationalState({ state: 2, charge_status: 1 }), MatterOperationalState.STOPPED);
+    assert.equal(getOperationalState({ state: 3, charge_status: 1 }), MatterOperationalState.STOPPED);
+});
+
+test("preserves run mode during transit, dock activities and errors", () => {
+    for (const state of [6, 15, 26, 6310, 22, 23, 25, 29, 9, 12]) {
+        assert.equal(getRunMode({ state }, MatterRunMode.CLEANING), MatterRunMode.CLEANING);
+        assert.equal(getRunMode({ state }, MatterRunMode.IDLE), MatterRunMode.IDLE);
+    }
+    assert.equal(getRunMode({ state: 8 }, MatterRunMode.CLEANING), MatterRunMode.IDLE);
 });
 
 test("distinguishes charging from fully docked state", () => {
@@ -72,7 +94,7 @@ test("respects an explicit not-charging status while docked", () => {
     assert.equal(getBatteryAttributes({ state: 100, battery: 100, charge_status: 0 }).batChargeState, 3);
 });
 
-test("keeps the operational state consistent with the reported battery state", () => {
+test("uses battery level to distinguish docked and charging as the reference does", () => {
     const full = { state: 8, battery: 100, charge_status: 1 };
     const notCharging = { state: 8, battery: 75, charge_status: 0 };
     const charging = { state: 8, battery: 75, charge_status: 1 };
@@ -80,9 +102,10 @@ test("keeps the operational state consistent with the reported battery state", (
     assert.equal(getBatteryAttributes(full).batChargeState, 2);
     assert.equal(getOperationalState(full), MatterOperationalState.DOCKED);
     assert.equal(getBatteryAttributes(notCharging).batChargeState, 3);
-    assert.equal(getOperationalState(notCharging), MatterOperationalState.DOCKED);
+    assert.equal(getOperationalState(notCharging), MatterOperationalState.CHARGING);
     assert.equal(getOperationalState(charging), MatterOperationalState.CHARGING);
-    assert.equal(getOperationalState({ ...full, error_code: 7 }), MatterOperationalState.ERROR);
+    assert.equal(getOperationalState({ ...full, error_code: 7 }), MatterOperationalState.DOCKED);
+    assert.equal(getOperationalState({ state: 100, battery: 75 }), MatterOperationalState.CHARGING);
 });
 
 test("exposes Roborock cleaning-mode payloads", () => {

@@ -23,8 +23,9 @@ const STATE = Object.freeze({
 
 const RUN_MODE_IDLE = 0;
 const RUN_MODE_CLEANING = 1;
-const CLEANING_STATES = new Set([1, 4, 5, 7, 11, 16, 17, 18]);
-const RETURNING_STATES = new Set([6, 15, 26]);
+const CLEANING_STATES = new Set([4, 5, 7, 11, 16, 17, 18, 6301, 6302, 6303, 6304, 6305, 6306, 6307, 6308, 6309]);
+const RETURNING_STATES = new Set([6, 15, 26, 6310]);
+const UNNAMED_STATES = new Set([28, 30, 32, 33, 34]);
 const DOCK_SERVICE_STATES = new Map([
     [22, STATE.EMPTYING_DUST_BIN],
     [23, STATE.CLEANING_MOP],
@@ -32,13 +33,8 @@ const DOCK_SERVICE_STATES = new Map([
     [29, STATE.UPDATING_MAPS],
 ]);
 
-export function getOperationalState(status = {}) {
-    const errorCode = Number(status.error_code);
-    if (Number.isFinite(errorCode) && errorCode !== 0) {
-        return STATE.ERROR;
-    }
-
-    const state = Number(status.state);
+export function getRobotOperationalState(status = {}, previousState = null) {
+    const state = status.state == null || status.state === "" ? NaN : Number(status.state);
     if (state === 9 || state === 12) {
         return STATE.ERROR;
     }
@@ -52,22 +48,44 @@ export function getOperationalState(status = {}) {
         return STATE.SEEKING_CHARGER;
     }
     if (state === 8) {
-        const chargeState = getBatteryAttributes(status).batChargeState;
-        if (chargeState === 2 || chargeState === 3) {
-            return STATE.DOCKED;
-        }
         return STATE.CHARGING;
     }
     if (state === 100) {
         return STATE.DOCKED;
     }
-    return DOCK_SERVICE_STATES.get(state) ?? STATE.STOPPED;
+    if (state === 2 || state === 3) {
+        return STATE.STOPPED;
+    }
+    if (DOCK_SERVICE_STATES.has(state)) {
+        return DOCK_SERVICE_STATES.get(state);
+    }
+    if (UNNAMED_STATES.has(state) && previousState !== null) {
+        return previousState;
+    }
+    const chargeStatus = status.charge_status == null || status.charge_status === "" ? NaN : Number(status.charge_status);
+    return Number.isFinite(chargeStatus) && chargeStatus !== 0 ? STATE.CHARGING : STATE.STOPPED;
 }
 
-export function getRunMode(status = {}) {
-    return CLEANING_STATES.has(Number(status.state)) || Number(status.state) === 10
-        ? RUN_MODE_CLEANING
-        : RUN_MODE_IDLE;
+export function getOperationalState(status = {}, previousState = null) {
+    const state = getRobotOperationalState(status, previousState);
+    const battery = status.battery == null || status.battery === "" ? NaN : Number(status.battery);
+    if ((state === STATE.CHARGING || state === STATE.DOCKED) && Number.isFinite(battery)) {
+        return battery >= 100 ? STATE.DOCKED : STATE.CHARGING;
+    }
+    return state;
+}
+
+export function getRunMode(status = {}, previousMode = RUN_MODE_IDLE, previousState = null) {
+    const state = getRobotOperationalState(status, previousState);
+    if ([STATE.SEEKING_CHARGER, STATE.EMPTYING_DUST_BIN, STATE.CLEANING_MOP, STATE.UPDATING_MAPS, STATE.ERROR].includes(state)) {
+        return previousMode;
+    }
+    return state === STATE.RUNNING || state === STATE.PAUSED ? RUN_MODE_CLEANING : RUN_MODE_IDLE;
+}
+
+export function remembersRobotState(status = {}) {
+    return status.state != null && status.state !== "" && Number.isFinite(Number(status.state)) &&
+        !UNNAMED_STATES.has(Number(status.state));
 }
 
 export function getCleanModeIndex(status = {}) {
