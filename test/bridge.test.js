@@ -205,7 +205,13 @@ test("loads confirmed rooms for each map and restores the original map", async (
     assert.equal(activeMap(), 0);
     await bridge.startRoomCleaning({ mapId: 1, segmentIds: [16] });
     assert.equal(activeMap(), 1);
-    assert.deepEqual(calls.at(-1), ["app_segment_clean", [[16]]]);
+    assert.deepEqual(calls.at(-1), ["app_segment_clean", [{ segments: [16], repeat: 1 }]]);
+});
+
+test("sends multiple selected segments as one room-cleaning request", async () => {
+    const { bridge, calls } = directMapBridge();
+    await bridge.startRoomCleaning({ mapId: 0, segmentIds: [16, 18] });
+    assert.deepEqual(calls.at(-1), ["app_segment_clean", [{ segments: [16, 18], repeat: 1 }]]);
 });
 
 test("never switches maps or publishes guessed rooms while the robot is busy", async () => {
@@ -225,7 +231,7 @@ test("starts the selected rooms again when resume is requested at the dock", asy
         bridge.status.state = state;
         bridge.endpoint = { stateOf: () => ({ selectedAreas: [1_000_016] }) };
         await bridge.resumeCleaning();
-        assert.deepEqual(calls.at(-1), ["app_segment_clean", [[16]]]);
+        assert.deepEqual(calls.at(-1), ["app_segment_clean", [{ segments: [16], repeat: 1 }]]);
     }
 });
 
@@ -563,7 +569,7 @@ test("starts the vacuum endpoint without rooms and publishes rooms later", async
         await bridge.updateMatterState(bridge.status);
         const response = await bridge.endpoint.act(agent => agent.get(RoborockOperationalStateServer).resume());
         assert.equal(response.commandResponseState.errorStateId, OperationalState.ErrorState.NoError);
-        assert.deepEqual(calls.at(-1), ["app_segment_clean", [[16]]]);
+        assert.deepEqual(calls.at(-1), ["app_segment_clean", [{ segments: [16], repeat: 1 }]]);
     } finally {
         ServerNode.create = createNode;
         await bridge.node?.close();

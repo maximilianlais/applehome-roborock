@@ -42,7 +42,7 @@ test("rejects robot errors and times out unanswered requests", async () => {
     client.mqttClient = { publish(_topic, _packet, _options, callback) { callback(); } };
     const rejected = client.request({ duid: "one", localKey: "test-key" }, "load_multi_map", [1]);
     client.handleReply("one", { dps: { 102: JSON.stringify({ id: client.messageId, error: { code: -1 } }) } });
-    await assert.rejects(rejected, /returned an error/);
+    await assert.rejects(rejected, /returned an error \(code -1\)/);
     await assert.rejects(client.request({ duid: "one", localKey: "test-key" }, "get_status", [], 5),
         /timed out\. Received 0 MQTT message\(s\), 0 decoded for this device/);
     assert.equal(client.pendingRequests.size, 0);

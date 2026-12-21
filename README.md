@@ -38,6 +38,7 @@ Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und
 Der aktuell gereinigte Raum und sein Fortschritt werden noch nicht live ermittelt. Ausgewählte Räume bleiben daher bis zu einer zuverlässigen Positionsmeldung als ausstehend markiert.
 
 Pro Reinigung können nur Räume einer Karte ausgewählt werden. Falls erforderlich, fordert die Bridge den Roborock-Adapter auf, diese Karte zu laden, und wartet auf die Bestätigung über `deviceStatus.map_status`. Erst danach werden die Räume ausgewählt und die Segmentreinigung gestartet. Ohne Bestätigung wird kein Reinigungsbefehl gesendet.
+Bei direkter Anmeldung werden die gewählten Raumsegmente für einen Durchgang als `segments` und `repeat: 1` an den Roboter übermittelt. Lehnt er den Befehl ab, erscheint ein vorhandener numerischer Fehlercode im ioBroker-Protokoll.
 
 Fordert Apple Home bei einem angedockten Roboter das Fortsetzen an, obwohl der Roboter keinen laufenden Auftrag meldet, startet die Bridge die ausgewählten Räume als neue Reinigung. Ein noch offener Raumreinigungsauftrag wird stattdessen fortgesetzt.
 
@@ -93,6 +94,7 @@ The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and ope
 The currently cleaned room and its progress are not yet tracked live. Selected rooms therefore remain pending until reliable position reporting is available.
 
 Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map and waits for `deviceStatus.map_status` to confirm it before selecting the requested rooms and starting segment cleaning. If the switch is not confirmed, no cleaning command is sent.
+With direct login, selected room segments are sent as `segments` with `repeat: 1` for one pass. If the robot rejects the command, a numeric error code is logged when available.
 
 If Apple Home requests resume while the robot is docked and reports no active task, the bridge starts a new clean of the selected rooms. An unfinished room-cleaning task is resumed instead.
 

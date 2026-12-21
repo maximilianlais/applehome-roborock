@@ -482,7 +482,9 @@ export class RoborockCloudClient {
         this.pendingRequests.delete(id);
         clearTimeout(pending.timer);
         if (reply.error) {
-            pending.reject(new Error(`Roborock ${pending.method} returned an error.`));
+            const code = reply.error.code;
+            const suffix = Number.isSafeInteger(code) ? ` (code ${code})` : "";
+            pending.reject(new Error(`Roborock ${pending.method} returned an error${suffix}.`));
         } else if (!Object.hasOwn(reply, "result")) {
             pending.reject(new Error(`Roborock ${pending.method} returned no result.`));
         } else {

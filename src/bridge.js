@@ -769,7 +769,10 @@ export class RoborockMatterBridge {
     async startRoomCleaning(selection) {
         if (this.cloudClient && this.cloudDevice) {
             await this.switchDirectMap(selection.mapId);
-            await this.cloudClient.request(this.cloudDevice, "app_segment_clean", [selection.segmentIds]);
+            await this.cloudClient.request(this.cloudDevice, "app_segment_clean", [{
+                segments: selection.segmentIds,
+                repeat: 1,
+            }]);
             return;
         }
         const currentMap = this.currentMapId();
