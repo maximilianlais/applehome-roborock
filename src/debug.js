@@ -39,8 +39,8 @@ export function sanitizeDebugValue(value, depth = 0, seen = new WeakSet()) {
 }
 
 export function logDebug(adapter, config, label, details) {
-    if (config?.debugMode !== true || typeof adapter?.log?.debug !== "function") {
+    if (config?.debugMode !== true || typeof adapter?.log?.info !== "function") {
         return;
     }
-    adapter.log.debug(`${label}: ${JSON.stringify(sanitizeDebugValue(details))}`);
+    adapter.log.info(`[Diagnostics] ${label}: ${JSON.stringify(sanitizeDebugValue(details))}`);
 }

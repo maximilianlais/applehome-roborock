@@ -79,7 +79,7 @@ test("reports MQTT delivery and decoded messages separately on timeout", async (
 test("logs Roborock requests and replies with debug-only diagnostics", async () => {
     const messages = [];
     const client = new RoborockCloudClient({ debugMode: true }, {
-        log: { debug: message => messages.push(message) },
+        log: { info: message => messages.push(message) },
     });
     const device = { duid: "one", localKey: "private-local-key" };
     client.connected = true;

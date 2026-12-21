@@ -142,7 +142,7 @@
       "items": {
         "_debugInfo": {
           "type": "text",
-          "text": "Log Roborock status fields, named Matter state translations, battery percentage and charging status, Matter-to-Roborock command translations, and Roborock command replies. Also set this adapter instance's log level to debug and restart the adapter. Credentials and full message payloads are never logged."
+          "text": "Log Roborock status fields, Matter state translations, battery and charging status, and command translations. Diagnostics appear in the ioBroker log at info level with the prefix [Diagnostics]. Save and restart the adapter after changing this setting."
         },
         "debugMode": {
           "type": "checkbox",

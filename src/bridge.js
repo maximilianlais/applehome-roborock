@@ -757,7 +757,7 @@ export class RoborockMatterBridge {
     }
 
     logDebugStatus(status, operationalState, runMode) {
-        if (this.config.debugMode !== true || typeof this.adapter.log?.debug !== "function") {
+        if (this.config.debugMode !== true || typeof this.adapter.log?.info !== "function") {
             return;
         }
         const matterBattery = getBatteryAttributes(status);
@@ -799,7 +799,7 @@ export class RoborockMatterBridge {
             return;
         }
         this.lastDebugStatus = serialized;
-        this.adapter.log.debug(`Roborock/Matter status and translation: ${serialized}`);
+        this.adapter.log.info(`[Diagnostics] Roborock/Matter status and translation: ${serialized}`);
     }
 
     logMatterCommand(command, roborockCommands) {

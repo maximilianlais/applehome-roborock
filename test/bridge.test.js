@@ -140,7 +140,7 @@ test("logs changed status diagnostics only when debug mode is enabled", async ()
     const messages = [];
     const bridge = new RoborockMatterBridge({
         config: { debugMode: true, password: "must-not-be-logged" },
-        log: { debug: message => messages.push(message) },
+        log: { info: message => messages.push(message) },
     });
 
     await bridge.updateMatterState({
@@ -152,6 +152,7 @@ test("logs changed status diagnostics only when debug mode is enabled", async ()
     await bridge.updateMatterState({ state: 6, error_code: 0, battery: 83, charge_status: 0, in_cleaning: 0 });
 
     assert.equal(messages.length, 2);
+    assert.match(messages[0], /^\[Diagnostics\]/);
     assert.match(messages[0], /"matterOperationalState":1/);
     assert.match(messages[0], /"matterOperationalStateName":"RUNNING"/);
     assert.match(messages[0], /"roborockBatteryPercent":84/);
@@ -169,7 +170,7 @@ test("logs Matter command translations and the selected Roborock mode", async ()
     const sent = [];
     const bridge = new RoborockMatterBridge({
         config: { debugMode: true },
-        log: { debug: message => messages.push(message) },
+        log: { info: message => messages.push(message) },
     });
     bridge.cloudDevice = { duid: "test" };
     bridge.cloudClient = {
@@ -195,7 +196,7 @@ test("does not log status diagnostics when debug mode is disabled", async () => 
     const messages = [];
     const bridge = new RoborockMatterBridge({
         config: { debugMode: false },
-        log: { debug: message => messages.push(message) },
+        log: { info: message => messages.push(message) },
     });
 
     await bridge.updateMatterState({ state: 5 });
