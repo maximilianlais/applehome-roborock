@@ -143,14 +143,52 @@ test("logs changed status diagnostics only when debug mode is enabled", async ()
         log: { debug: message => messages.push(message) },
     });
 
-    await bridge.updateMatterState({ state: 5, error_code: 0, battery: 84, charge_status: 0, in_cleaning: 0 });
-    await bridge.updateMatterState({ state: 5, error_code: 0, battery: 84, charge_status: 0, in_cleaning: 0 });
+    await bridge.updateMatterState({
+        state: 5, error_code: 0, battery: 84, charge_status: 0, in_cleaning: 0, cleaning_info: { room: 16 },
+    });
+    await bridge.updateMatterState({
+        state: 5, error_code: 0, battery: 84, charge_status: 0, in_cleaning: 0, cleaning_info: { room: 16 },
+    });
     await bridge.updateMatterState({ state: 6, error_code: 0, battery: 83, charge_status: 0, in_cleaning: 0 });
 
     assert.equal(messages.length, 2);
     assert.match(messages[0], /"matterOperationalState":1/);
+    assert.match(messages[0], /"matterOperationalStateName":"RUNNING"/);
+    assert.match(messages[0], /"roborockBatteryPercent":84/);
+    assert.match(messages[0], /"roborockChargeStatus":0/);
+    assert.match(messages[0], /"roborockChargeStatusLabel":"NotCharging"/);
+    assert.match(messages[0], /"batPercent":84/);
+    assert.match(messages[0], /"batChargeStateLabel":"IsNotCharging"/);
+    assert.match(messages[0], /"cleaning_info":\{"room":16\}/);
     assert.match(messages[1], /"state":6/);
     assert.ok(messages.every(message => !message.includes("must-not-be-logged")));
+});
+
+test("logs Matter command translations and the selected Roborock mode", async () => {
+    const messages = [];
+    const sent = [];
+    const bridge = new RoborockMatterBridge({
+        config: { debugMode: true },
+        log: { debug: message => messages.push(message) },
+    });
+    bridge.cloudDevice = { duid: "test" };
+    bridge.cloudClient = {
+        sendRequest: async (_device, method, params) => sent.push([method, params]),
+    };
+
+    await bridge.handleRunMode(MatterRunMode.IDLE);
+    await bridge.handleCleanMode(0);
+
+    assert.match(messages[0], /Matter command translated to Roborock/);
+    assert.ok(messages[0].includes('"matterCommand":"RVC RunMode.ChangeToMode(Idle)"'));
+    assert.match(messages[0], /"method":"app_stop"/);
+    assert.ok(messages[1].includes('"matterCommand":"RVC CleanMode.ChangeToMode(Vacuum)"'));
+    assert.deepEqual(sent, [
+        ["app_stop", []],
+        ["set_custom_mode", [102]],
+        ["set_water_box_custom_mode", [200]],
+        ["set_mop_mode", [300]],
+    ]);
 });
 
 test("does not log status diagnostics when debug mode is disabled", async () => {

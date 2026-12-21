@@ -76,6 +76,23 @@ test("reports MQTT delivery and decoded messages separately on timeout", async (
     await assert.rejects(pending, /Received 2 MQTT message\(s\), 1 decoded for this device/);
 });
 
+test("logs Roborock requests and replies with debug-only diagnostics", async () => {
+    const messages = [];
+    const client = new RoborockCloudClient({ debugMode: true }, {
+        log: { debug: message => messages.push(message) },
+    });
+    const device = { duid: "one", localKey: "private-local-key" };
+    client.connected = true;
+    client.userData = { rriot: { u: "user" } };
+    client.mqttClient = { publish(_topic, _packet, _options, callback) { callback(); } };
+    const request = client.request(device, "load_multi_map", [2]);
+    client.handleReply("one", { dps: { id: client.messageId, result: ["ok"] } });
+    assert.deepEqual(await request, ["ok"]);
+    assert.match(messages[0], /"method":"load_multi_map"/);
+    assert.match(messages[1], /"result":\["ok"\]/);
+    assert.ok(messages.every(message => !message.includes("private-local-key")));
+});
+
 test("extracts V1 live status fields without confusing suction and charge status", () => {
     assert.deepEqual(getStatusFromPayload({
         dps: { 120: 0, 121: 5, 122: 88, 123: 102, 124: 200, 125: 75, 133: 1 },

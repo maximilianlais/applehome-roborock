@@ -33,7 +33,7 @@ Ein unter `Name shown in Apple Home` eingetragener Name wird nach dem Adapterneu
 
 Die Matter-Softwareversion entspricht der Adapterversion; die Anzeige in Apple Home hängt vom Controller ab.
 
-Für zusätzliche Statusdiagnosen den Schalter `Enable debug logging` auf der Einstellungsseite `Debug` aktivieren, den ioBroker-Protokolllevel der Instanz auf `debug` setzen und den Adapter neu starten. Protokolliert werden Änderungen an ausgewählten Roborock-Statusfeldern und die daraus berechneten Matter-Zustände; Zugangsdaten und vollständige Nachrichteninhalte werden nicht protokolliert.
+Für die vollständigen Diagnoseausgaben den Schalter `Enable debug logging` auf der Einstellungsseite `Debug` aktivieren, den ioBroker-Protokolllevel der Instanz auf `debug` setzen und den Adapter neu starten. Das Protokoll enthält geänderte Roborock-Statusfelder, die Matter-Zustandsübersetzung einschließlich Akku-Prozent und Ladezustand, Matter-Befehle samt Roborock-Übersetzung sowie gesendete Roborock-Befehle und deren Antworten. Zugangsdaten und vollständige MQTT-Nachrichten werden nicht protokolliert; sensible Felder werden maskiert und große Werte gekürzt.
 
 Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und Reinigungsstatus, Start/Stopp, Pause/Fortsetzen, Rückkehr zur Ladestation, Reinigungsmodi und Akkustatus bereit. Wenn der Roborock-Adapter Raumzustände angelegt hat, können auch Karten und Räume ausgewählt werden. Die Raumliste basiert auf den booleschen Zuständen `Devices.<DUID>.floors.<mapId>.<segmentId>`.
 
@@ -93,7 +93,7 @@ The `Name shown in Apple Home` setting is applied as the Matter node label after
 
 The Matter software version follows the adapter version; its display depends on the controller.
 
-For additional status diagnostics, enable `Enable debug logging` on the `Debug` settings page, set the ioBroker instance log level to `debug` and restart the adapter. The adapter logs changes to selected Roborock status fields and the resulting Matter states; credentials and full message payloads are not logged.
+For full diagnostics, enable `Enable debug logging` on the `Debug` settings page, set the ioBroker instance log level to `debug` and restart the adapter. The log includes changed Roborock status fields, Matter state translations including battery percentage and charging state, Matter commands and their Roborock translations, and sent Roborock commands and replies. Credentials and full MQTT messages are not logged; sensitive fields are redacted and large values are truncated.
 
 The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes and battery status. When the Roborock adapter has created room states, maps and rooms can also be selected. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
 

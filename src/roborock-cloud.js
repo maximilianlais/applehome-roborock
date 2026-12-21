@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import axios from "axios";
 import mqtt from "mqtt";
+import { logDebug } from "./debug.js";
 
 const REGION_CONFIG = {
     eu: { apiBaseUrl: "https://euiot.roborock.com", loginCountry: "DE", loginCountryCode: "49" },
@@ -471,6 +472,10 @@ export class RoborockCloudClient {
         }
     }
 
+    logDebug(label, details) {
+        logDebug(this.adapter, this.config, label, details);
+    }
+
     handleReply(duid, payload) {
         const reply = getRpcReply(payload?.dps);
         const rawId = reply?.id;
@@ -482,12 +487,15 @@ export class RoborockCloudClient {
         this.pendingRequests.delete(id);
         clearTimeout(pending.timer);
         if (reply.error) {
+            this.logDebug("Roborock command reply", { method: pending.method, error: reply.error });
             const code = reply.error.code;
             const suffix = Number.isSafeInteger(code) ? ` (code ${code})` : "";
             pending.reject(new Error(`Roborock ${pending.method} returned an error${suffix}.`));
         } else if (!Object.hasOwn(reply, "result")) {
+            this.logDebug("Roborock command reply", { method: pending.method, error: "Missing result" });
             pending.reject(new Error(`Roborock ${pending.method} returned no result.`));
         } else {
+            this.logDebug("Roborock command reply", { method: pending.method, result: reply.result });
             pending.resolve(reply.result);
         }
     }
@@ -517,9 +525,15 @@ export class RoborockCloudClient {
         }
         const rriot = this.userData.rriot;
         const topic = `rr/m/i/${rriot.u}/${this.mqttUser}/${device.duid}`;
-        await new Promise((resolve, reject) => {
-            this.mqttClient.publish(topic, this.buildRequest(device, method, params), { qos: 1 }, error => error ? reject(error) : resolve());
-        });
+        this.logDebug("Roborock command sent", { duid: device.duid, method, params, expectsReply: false });
+        try {
+            await new Promise((resolve, reject) => {
+                this.mqttClient.publish(topic, this.buildRequest(device, method, params), { qos: 1 }, error => error ? reject(error) : resolve());
+            });
+        } catch (error) {
+            this.logDebug("Roborock command publish failed", { method, error: String(error) });
+            throw error;
+        }
     }
 
     async request(device, method, params, timeoutMs = 10000) {
@@ -529,18 +543,22 @@ export class RoborockCloudClient {
         const packet = this.buildRequest(device, method, params);
         const id = this.messageId;
         const topic = `rr/m/i/${this.userData.rriot.u}/${this.mqttUser}/${device.duid}`;
+        this.logDebug("Roborock command sent", { duid: device.duid, method, params, expectsReply: true });
         return new Promise((resolve, reject) => {
             const initialMessages = this.mqttMessagesReceived;
             const timer = setTimeout(() => {
                 const pending = this.pendingRequests.get(id);
                 this.pendingRequests.delete(id);
-                reject(new Error(`Roborock ${method} timed out. Received ${this.mqttMessagesReceived - initialMessages} MQTT message(s), ${pending?.decodedMessages ?? 0} decoded for this device while waiting.`));
+                const error = new Error(`Roborock ${method} timed out. Received ${this.mqttMessagesReceived - initialMessages} MQTT message(s), ${pending?.decodedMessages ?? 0} decoded for this device while waiting.`);
+                this.logDebug("Roborock command timed out", { method, error: error.message });
+                reject(error);
             }, timeoutMs);
             this.pendingRequests.set(id, { duid: device.duid, method, timer, resolve, reject, decodedMessages: 0 });
             const onPublish = error => {
                 if (error && this.pendingRequests.has(id)) {
                     clearTimeout(timer);
                     this.pendingRequests.delete(id);
+                    this.logDebug("Roborock command publish failed", { method, error: String(error) });
                     reject(error);
                 }
             };
