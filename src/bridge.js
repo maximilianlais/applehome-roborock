@@ -260,7 +260,7 @@ export class RoborockMatterBridge {
             throw new Error("Roborock did not report a valid state and active map.");
         }
         this.status = { ...this.status, ...status };
-        return { state: status.state, mapId: status.map_status >> 2 };
+        return { state: status.state, mapId: status.map_status >> 2, inCleaning: status.in_cleaning };
     }
 
     async switchDirectMap(mapId) {
@@ -462,6 +462,7 @@ export class RoborockMatterBridge {
             "map_status",
             "clean_percent",
             "cleaning_info",
+            "in_cleaning",
         ];
         const result = {};
         for (const key of keys) {
@@ -687,7 +688,7 @@ export class RoborockMatterBridge {
             return;
         }
         const key = id.slice(this.statusPrefix.length);
-        if (!["state", "error_code", "battery", "charge_status", "fan_power", "water_box_mode", "map_status", "clean_percent", "cleaning_info"].includes(key)) {
+        if (!["state", "error_code", "battery", "charge_status", "fan_power", "water_box_mode", "map_status", "clean_percent", "cleaning_info", "in_cleaning"].includes(key)) {
             return;
         }
         this.status[key] = state.val;
@@ -725,30 +726,41 @@ export class RoborockMatterBridge {
             return;
         }
         await this.runCleaningCommand(async () => {
-            const selected = this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas;
-            const areaSelection = groupSelectedAreas(selected, this.areas);
-            if (areaSelection?.error) {
-                this.adapter.log.warn(areaSelection.error);
-                throw new Error(areaSelection.error);
-            }
-            if (!areaSelection) {
-                await this.sendCommand("app_start");
-                return;
-            }
-            await this.startRoomCleaning(areaSelection);
+            await this.startSelectedCleaning();
         });
+    }
+
+    async startSelectedCleaning() {
+        const selected = this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas;
+        const areaSelection = groupSelectedAreas(selected, this.areas);
+        if (areaSelection?.error) {
+            this.adapter.log.warn(areaSelection.error);
+            throw new Error(areaSelection.error);
+        }
+        if (!areaSelection) {
+            await this.sendCommand("app_start");
+            return;
+        }
+        await this.startRoomCleaning(areaSelection);
     }
 
     async runCleaningCommand(command) {
         if (this.stopped || this.mapRefreshPromise || this.cleaningCommandRunning) {
-            throw new Error("Cannot start or resume cleaning while a map update or another cleaning command is running.");
+            const message = "Cannot start or resume cleaning while a map update or another cleaning command is running.";
+            this.adapter.log.warn(message);
+            throw new Error(message);
         }
         if (this.restoreMapId !== null) {
-            throw new Error(`Cannot start or resume cleaning until map ${this.restoreMapId} is restored.`);
+            const message = `Cannot start or resume cleaning until map ${this.restoreMapId} is restored.`;
+            this.adapter.log.warn(message);
+            throw new Error(message);
         }
         this.cleaningCommandRunning = true;
         try {
             await command();
+        } catch (error) {
+            this.adapter.log.warn(`Roborock cleaning command failed: ${error}`);
+            throw error;
         } finally {
             this.cleaningCommandRunning = false;
         }
@@ -823,6 +835,15 @@ export class RoborockMatterBridge {
 
     async resumeCleaning() {
         await this.runCleaningCommand(async () => {
+            let inCleaning = this.status.in_cleaning;
+            if ([8, 100].includes(Number(this.status.state)) && this.cloudClient && this.cloudDevice) {
+                ({ inCleaning } = await this.readDirectStatus());
+            }
+            if ([8, 100].includes(Number(this.status.state)) &&
+                (inCleaning === 0 || inCleaning === "0")) {
+                await this.startSelectedCleaning();
+                return;
+            }
             const selected = this.endpoint.stateOf(RoborockServiceAreaServer).selectedAreas;
             const selection = groupSelectedAreas(selected, this.areas);
             if (selection?.error) {

@@ -39,6 +39,8 @@ Der aktuell gereinigte Raum und sein Fortschritt werden noch nicht live ermittel
 
 Pro Reinigung können nur Räume einer Karte ausgewählt werden. Falls erforderlich, fordert die Bridge den Roborock-Adapter auf, diese Karte zu laden, und wartet auf die Bestätigung über `deviceStatus.map_status`. Erst danach werden die Räume ausgewählt und die Segmentreinigung gestartet. Ohne Bestätigung wird kein Reinigungsbefehl gesendet.
 
+Fordert Apple Home bei einem angedockten Roboter das Fortsetzen an, obwohl der Roboter keinen laufenden Auftrag meldet, startet die Bridge die ausgewählten Räume als neue Reinigung. Ein noch offener Raumreinigungsauftrag wird stattdessen fortgesetzt.
+
 Die Räume werden in der Reihenfolge der verfügbaren Raumdaten bereitgestellt und bei mehreren bekannten Karten mit deren Namen gekennzeichnet. Eine Auswahl über mehrere Karten wird unmittelbar abgelehnt. Apple Home bestimmt die tatsächliche Darstellung und ein mögliches Stockwerk-Auswahlfeld.
 
 Karten und Räume werden alle fünf Minuten bei ruhendem Roboter aktualisiert und an Matter weitergegeben. Bei direkter Anmeldung lädt der Adapter dazu Karten gegebenenfalls vorübergehend auf den Roboter und stellt die ursprüngliche Karte anschließend wieder her. Währenddessen werden Reinigungsstarts und Fortsetzen abgelehnt. Ist die Wiederherstellung nicht möglich, bleibt die Reinigung gesperrt, bis sie bei einem späteren Versuch gelingt; der ausstehende Kartenstand wird auch über einen Adapterneustart gespeichert. Bei einzelnen Abruffehlern bleiben bereits bekannte Räume erhalten. Nach einem Neustart werden die Raumzuordnungen erneut eingelesen; ein dauerhafter Raum-Cache besteht noch nicht. Apple Home kann Änderungen zeitverzögert anzeigen.
@@ -91,6 +93,8 @@ The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and ope
 The currently cleaned room and its progress are not yet tracked live. Selected rooms therefore remain pending until reliable position reporting is available.
 
 Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map and waits for `deviceStatus.map_status` to confirm it before selecting the requested rooms and starting segment cleaning. If the switch is not confirmed, no cleaning command is sent.
+
+If Apple Home requests resume while the robot is docked and reports no active task, the bridge starts a new clean of the selected rooms. An unfinished room-cleaning task is resumed instead.
 
 Rooms are published in the order of the available room data and labelled with their map name when multiple maps are known. A selection spanning multiple maps is rejected immediately. Apple Home controls the display and any floor selector.
 
