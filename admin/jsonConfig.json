@@ -169,7 +169,7 @@
       "items": {
         "_mapInfo": {
           "type": "text",
-          "text": "The current map is fetched directly from Roborock. The red marker shows the robot's position. Open the map again to refresh it. Map images contain private floor-plan information.",
+          "text": "The current map is fetched directly from Roborock. The red marker shows the robot's position. Use the button below the map to refresh it. Map images contain private floor-plan information.",
           "hidden": "data.loginMethod !== 'cloud'"
         },
         "_mapAdapterInfo": {
@@ -178,12 +178,11 @@
           "hidden": "data.loginMethod === 'cloud'"
         },
         "_mapImage": {
-          "type": "imageSendTo",
-          "command": "getLiveMapImage",
+          "type": "custom",
+          "webComponent": "map-view.json",
+          "settings": { "instance": "applehome-roborock.${_instance}" },
           "label": "Current Roborock map",
-          "sendFirstByClick": true,
-          "width": 600,
-          "height": 600,
+          "height": 660,
           "hidden": "data.loginMethod !== 'cloud'"
         },
         "_mapStatus": {

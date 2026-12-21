@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 1,
+  "tag": "applehome-roborock-map",
+  "name": { "en": "Roborock map", "de": "Roborock-Karte" },
+  "module": "map-view.js",
+  "settings": {
+    "type": "panel",
+    "items": {
+      "instance": { "type": "text", "label": "Instance" }
+    }
+  }
+}
