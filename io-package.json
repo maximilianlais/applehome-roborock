@@ -1,7 +1,7 @@
 {
   "common": {
     "name": "applehome-roborock",
-    "version": "0.4.9",
+    "version": "0.5.0",
     "title": "Apple Home Roborock",
     "desc": "Standalone Matter bridge for Roborock robot vacuums",
     "authors": [
@@ -35,7 +35,8 @@
     "deviceName": "",
     "matterPort": 5540,
     "passcode": 0,
-    "discriminator": -1
+    "discriminator": -1,
+    "debugMode": false
   },
   "objects": [],
   "instanceObjects": [

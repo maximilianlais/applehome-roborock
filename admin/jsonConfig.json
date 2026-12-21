@@ -135,6 +135,21 @@
           "max": 4095
         }
       }
+    },
+    "debug": {
+      "type": "panel",
+      "label": "Debug",
+      "items": {
+        "_debugInfo": {
+          "type": "text",
+          "text": "Enable additional Roborock and Matter status diagnostics in the ioBroker log. Set this adapter instance's log level to debug to see debug messages. Restart the adapter after changing this setting. Credentials and full message payloads are never logged."
+        },
+        "debugMode": {
+          "type": "checkbox",
+          "label": "Enable debug logging",
+          "default": false
+        }
+      }
     }
   }
 }

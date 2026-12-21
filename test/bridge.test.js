@@ -136,6 +136,34 @@ test("retains the last state before endpoint startup and the run across dock act
     assert.equal(writes[1].currentMode, MatterRunMode.IDLE);
 });
 
+test("logs changed status diagnostics only when debug mode is enabled", async () => {
+    const messages = [];
+    const bridge = new RoborockMatterBridge({
+        config: { debugMode: true, password: "must-not-be-logged" },
+        log: { debug: message => messages.push(message) },
+    });
+
+    await bridge.updateMatterState({ state: 5, error_code: 0, battery: 84, charge_status: 0, in_cleaning: 0 });
+    await bridge.updateMatterState({ state: 5, error_code: 0, battery: 84, charge_status: 0, in_cleaning: 0 });
+    await bridge.updateMatterState({ state: 6, error_code: 0, battery: 83, charge_status: 0, in_cleaning: 0 });
+
+    assert.equal(messages.length, 2);
+    assert.match(messages[0], /"matterOperationalState":1/);
+    assert.match(messages[1], /"state":6/);
+    assert.ok(messages.every(message => !message.includes("must-not-be-logged")));
+});
+
+test("does not log status diagnostics when debug mode is disabled", async () => {
+    const messages = [];
+    const bridge = new RoborockMatterBridge({
+        config: { debugMode: false },
+        log: { debug: message => messages.push(message) },
+    });
+
+    await bridge.updateMatterState({ state: 5 });
+    assert.deepEqual(messages, []);
+});
+
 test("status updates do not reset room progress without evidence", async () => {
     const bridge = new RoborockMatterBridge({ config: {} });
     bridge.areas = [{ areaId: 16 }];

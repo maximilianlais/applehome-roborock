@@ -33,6 +33,8 @@ Ein unter `Name shown in Apple Home` eingetragener Name wird nach dem Adapterneu
 
 Die Matter-Softwareversion entspricht der Adapterversion; die Anzeige in Apple Home hängt vom Controller ab.
 
+Für zusätzliche Statusdiagnosen den Schalter `Enable debug logging` auf der Einstellungsseite `Debug` aktivieren, den ioBroker-Protokolllevel der Instanz auf `debug` setzen und den Adapter neu starten. Protokolliert werden Änderungen an ausgewählten Roborock-Statusfeldern und die daraus berechneten Matter-Zustände; Zugangsdaten und vollständige Nachrichteninhalte werden nicht protokolliert.
+
 Die Bridge stellt einen Matter-Endpunkt `RoboticVacuumCleaner` mit Betriebs- und Reinigungsstatus, Start/Stopp, Pause/Fortsetzen, Rückkehr zur Ladestation, Reinigungsmodi und Akkustatus bereit. Wenn der Roborock-Adapter Raumzustände angelegt hat, können auch Karten und Räume ausgewählt werden. Die Raumliste basiert auf den booleschen Zuständen `Devices.<DUID>.floors.<mapId>.<segmentId>`.
 
 Der aktuell gereinigte Raum und sein Fortschritt werden noch nicht live ermittelt. Ausgewählte Räume bleiben daher bis zu einer zuverlässigen Positionsmeldung als ausstehend markiert.
@@ -90,6 +92,8 @@ For direct Roborock authentication, set `Roborock authentication` to `Direct Rob
 The `Name shown in Apple Home` setting is applied as the Matter node label after an adapter restart (maximum 32 UTF-8 bytes). If left blank, a controller's stored label is not overwritten. Apple Home may retain its own display name; change it in Apple Home if necessary.
 
 The Matter software version follows the adapter version; its display depends on the controller.
+
+For additional status diagnostics, enable `Enable debug logging` on the `Debug` settings page, set the ioBroker instance log level to `debug` and restart the adapter. The adapter logs changes to selected Roborock status fields and the resulting Matter states; credentials and full message payloads are not logged.
 
 The bridge publishes one Matter `RoboticVacuumCleaner` endpoint with run and operational state, start/stop, pause/resume, return-to-dock, cleaning modes and battery status. When the Roborock adapter has created room states, maps and rooms can also be selected. The room list is built from `Devices.<DUID>.floors.<mapId>.<segmentId>` boolean states.
 

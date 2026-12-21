@@ -123,6 +123,7 @@ export class RoborockMatterBridge {
         this.status = {};
         this.lastRobotOperationalState = null;
         this.lastRunMode = MatterRunMode.IDLE;
+        this.lastDebugStatus = null;
         this.areas = [];
         this.maps = [];
         this.stopped = false;
@@ -721,6 +722,7 @@ export class RoborockMatterBridge {
 
     async updateMatterState(status) {
         const { operationalState, runMode } = this.resolveMatterStatus(status);
+        this.logDebugStatus(status, operationalState, runMode);
         if (!this.endpoint) {
             return;
         }
@@ -735,6 +737,27 @@ export class RoborockMatterBridge {
             currentMode: getCleanModeIndex(status),
         });
         await this.endpoint.setStateOf(PowerSourceServer, getBatteryAttributes(status));
+    }
+
+    logDebugStatus(status, operationalState, runMode) {
+        if (this.config.debugMode !== true || typeof this.adapter.log?.debug !== "function") {
+            return;
+        }
+        const snapshot = {
+            state: status.state ?? null,
+            error_code: status.error_code ?? null,
+            charge_status: status.charge_status ?? null,
+            battery: status.battery ?? null,
+            in_cleaning: status.in_cleaning ?? null,
+            matterOperationalState: operationalState,
+            matterRunMode: runMode,
+        };
+        const serialized = JSON.stringify(snapshot);
+        if (serialized === this.lastDebugStatus) {
+            return;
+        }
+        this.lastDebugStatus = serialized;
+        this.adapter.log.debug(`Roborock/Matter debug status: ${serialized}`);
     }
 
     async handleRunMode(mode) {
