@@ -4,84 +4,99 @@ class RoborockDashboardWidget extends HTMLElement {
         const root = this.attachShadow({ mode: "open" });
         root.innerHTML = `
             <style>
-                :host { display: block; width: 100%; height: 100%; min-height: 360px; color: #172620;
-                    font: 14px system-ui, sans-serif; }
+                :host { --widget-surface: var(--mui-palette-background-paper, Canvas);
+                    --widget-text: var(--mui-palette-text-primary, CanvasText);
+                    --widget-muted: var(--mui-palette-text-secondary, GrayText);
+                    --widget-border: var(--mui-palette-divider, color-mix(in srgb, CanvasText 14%, Canvas));
+                    --widget-primary: var(--mui-palette-primary-main, #267c4e);
+                    --widget-on-primary: var(--mui-palette-primary-contrastText, #fff);
+                    --widget-subtle: var(--mui-palette-action-hover, color-mix(in srgb, var(--widget-text) 5%, var(--widget-surface)));
+                    --widget-primary-soft: color-mix(in srgb, var(--widget-primary) 12%, var(--widget-surface));
+                    display: block; width: 100%; height: 100%; min-height: 360px; color: var(--widget-text);
+                    font-family: inherit; font-size: 14px; line-height: 1.45; container-type: inline-size;
+                    color-scheme: inherit; }
                 * { box-sizing: border-box; }
                 [hidden] { display: none !important; }
-                .widget { width: 100%; height: 100%; overflow: auto; padding: 22px; background: #fff;
-                    border: 1px solid #e8eee9; border-radius: 20px; box-shadow: 0 8px 24px #263e3110; }
+                .widget { width: 100%; height: 100%; overflow: auto; padding: clamp(12px, 4cqw, 22px);
+                    background: var(--widget-surface); border: 1px solid var(--widget-border);
+                    border-radius: 14px; box-shadow: var(--mui-shadows-1, 0 1px 3px #0002); }
                 .top, .device, .buttons, .section, .metrics, .map-row { display: flex; align-items: center;
                     justify-content: space-between; gap: 12px; }
-                .eyebrow { color: #7a8a82; font-size: 10px; font-weight: 750; letter-spacing: .13em;
+                .eyebrow { color: var(--widget-muted); font-size: 10px; font-weight: 750; letter-spacing: .13em;
                     text-transform: uppercase; }
                 h2 { margin: 5px 0 0; font-size: 22px; letter-spacing: -.04em; }
-                .badge { flex: none; border-radius: 100px; background: #e9f5ee; color: #28774b;
+                .badge { flex: none; border-radius: 100px; background: var(--widget-primary-soft); color: var(--widget-primary);
                     padding: 7px 10px; font-size: 11px; font-weight: 700; }
                 .device { justify-content: start; margin: 18px 0; padding: 14px; border-radius: 15px;
-                    background: #f5f8f6; }
-                .robot { position: relative; flex: none; width: 60px; height: 60px; border: 7px solid #fff;
-                    border-radius: 50%; background: #d7e0da; box-shadow: 0 3px 8px #1e3c2820; }
+                    background: var(--widget-subtle); }
+                .robot { position: relative; flex: none; width: 60px; height: 60px; border: 7px solid var(--widget-surface);
+                    border-radius: 50%; background: var(--widget-primary-soft); box-shadow: var(--mui-shadows-1, 0 1px 3px #0002); }
                 .robot:before { position: absolute; top: 5px; left: 16px; width: 16px; height: 16px;
-                    border: 4px solid #9aaca1; border-radius: 50%; background: #eef4f0; content: ""; }
+                    border: 4px solid var(--widget-muted); border-radius: 50%; background: var(--widget-surface); content: ""; }
                 .robot:after { position: absolute; bottom: 7px; left: 11px; width: 27px; height: 4px;
-                    border-radius: 8px; background: #aab9af; content: ""; }
+                    border-radius: 8px; background: var(--widget-muted); content: ""; }
                 .device-name { display: block; margin-bottom: 3px; font-size: 15px; font-weight: 700; }
-                .muted, .section span { color: #718179; font-size: 11px; }
-                .battery { margin-left: auto; color: #317b51; font-size: 19px; font-weight: 750;
+                .muted, .section span { color: var(--widget-muted); font-size: 11px; }
+                .battery { margin-left: auto; color: var(--widget-primary); font-size: 19px; font-weight: 750;
                     text-align: right; white-space: nowrap; }
-                .battery small { display: block; color: #829087; font-size: 10px; font-weight: 500; }
+                .battery small { display: block; color: var(--widget-muted); font-size: 10px; font-weight: 500; }
                 .buttons { justify-content: start; flex-wrap: wrap; }
-                button, select { border: 1px solid #e1e9e3; border-radius: 10px; background: #fff;
-                    color: #25382c; font: inherit; }
-                button { padding: 10px 13px; font-weight: 650; cursor: pointer; }
+                button, select { border: 1px solid var(--widget-border); border-radius: 10px;
+                    background: var(--widget-surface); color: var(--widget-text); font: inherit; }
+                button { padding: 10px 13px; font-weight: 650; cursor: pointer; transition: background-color .15s ease; }
                 button:disabled { cursor: default; opacity: .55; }
-                button.primary { border-color: #267c4e; background: #267c4e; color: #fff; }
+                button:not(.primary):not(.room-button):not(:disabled):hover { background: var(--widget-subtle); }
+                button.primary:not(:disabled):hover, .room-button:not(:disabled):hover { filter: brightness(.92); }
+                button:focus-visible, select:focus-visible, .room-option:focus-within {
+                    outline: 2px solid var(--widget-primary); outline-offset: 2px; }
+                button.primary { border-color: var(--widget-primary); background: var(--widget-primary); color: var(--widget-on-primary); }
                 .section { margin: 20px 0 9px; }
                 .section strong { font-size: 13px; }
                 .section span { text-align: right; }
                 .mode-fields { display: flex; gap: 9px; }
-                .mode-control { display: grid; flex: 1; gap: 5px; min-width: 0; color: #718179; font-size: 10px; }
+                .mode-control { display: grid; flex: 1; gap: 5px; min-width: 0; color: var(--widget-muted); font-size: 10px; }
                 .mode-fields select { width: 100%; }
-                .room-button { border-color: #267c4e; background: #267c4e; color: #fff; }
+                .room-button { border-color: var(--widget-primary); background: var(--widget-primary); color: var(--widget-on-primary); }
                 .room-summary { margin-top: 6px; }
                 .map-row { justify-content: start; flex-wrap: wrap; }
                 select { flex: 1; min-width: 130px; padding: 9px 10px; }
-                .current { display: inline-flex; align-items: center; gap: 7px; color: #267c4e;
+                .current { display: inline-flex; align-items: center; gap: 7px; color: var(--widget-primary);
                     font-size: 11px; font-weight: 650; }
-                .dot { width: 8px; height: 8px; border-radius: 50%; background: #2e9a5d; }
-                dialog { width: min(440px, calc(100% - 32px)); max-width: 440px; max-height: 85%;
-                    padding: 0; border: 0; border-radius: 18px; color: #172620;
-                    box-shadow: 0 20px 70px #0003; font: inherit; }
-                dialog::backdrop { background: #10251c88; }
+                .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--widget-primary); }
+                dialog { width: min(440px, calc(100% - 32px)); max-width: 440px; max-height: 85%; padding: 0;
+                    border: 1px solid var(--widget-border); border-radius: 14px; background: var(--widget-surface);
+                    color: var(--widget-text); box-shadow: var(--mui-shadows-24, 0 20px 70px #0003); font: inherit; }
+                dialog::backdrop { background: rgb(0 0 0 / 32%); }
                 .dialog-content { padding: 20px; }
                 .dialog-head, .dialog-foot { display: flex; align-items: center;
                     justify-content: space-between; gap: 10px; }
                 .dialog-head strong { font-size: 16px; }
                 .dialog-map { margin-top: 16px; }
-                .map-hint { margin: 8px 0; color: #718179; font-size: 11px; }
+                .map-hint { margin: 8px 0; color: var(--widget-muted); font-size: 11px; }
                 .map-frame { position: relative; display: grid; max-width: 100%;
                     margin-top: 12px; overflow: hidden; place-items: center; border-radius: 12px;
-                    background: #f5f8f6; touch-action: manipulation; }
+                    background: var(--widget-subtle); touch-action: manipulation; }
                 .map-frame img, .map-frame canvas { position: absolute; inset: 0; display: block;
                     width: 100%; height: 100%; }
                 .map-frame img { object-fit: fill; }
                 .map-frame canvas { pointer-events: none; }
                 .dialog-rooms { display: grid; gap: 4px; max-height: 42vh; overflow: auto; margin: 14px 0 18px; }
                 .room-option { display: flex; align-items: center; gap: 10px; padding: 10px;
-                    border: 1px solid #e8eee9; border-radius: 10px; cursor: pointer; }
-                .room-option input { width: 17px; height: 17px; accent-color: #267c4e; }
+                    border: 1px solid var(--widget-border); border-radius: 10px; background: var(--widget-surface); cursor: pointer; }
+                .room-option:hover { background: var(--widget-subtle); }
+                .room-option input { width: 17px; height: 17px; accent-color: var(--widget-primary); }
                 .dialog-foot { justify-content: flex-end; }
                 .dialog-foot button { padding: 9px 12px; }
                 .metrics { align-items: stretch; }
-                .metric { flex: 1; min-width: 0; padding: 11px; border: 1px solid #edf1ee;
-                    border-radius: 11px; background: #f7f9f8; }
-                .metric label { display: block; margin-bottom: 5px; color: #7e8d84; font-size: 10px; }
+                .metric { flex: 1; min-width: 0; padding: 11px; border: 1px solid var(--widget-border);
+                    border-radius: 11px; background: var(--widget-subtle); }
+                .metric label { display: block; margin-bottom: 5px; color: var(--widget-muted); font-size: 10px; }
                 .metric strong { font-size: 11px; }
-                .warning, .error { color: #ad6d17; }
-                .error { margin: 10px 0 0; color: #b3261e; font-size: 12px; }
-                .note { margin: 13px 0 0; color: #9aa79f; font-size: 10px; }
-                @media (max-width: 480px) {
-                    .widget { padding: 16px; }
+                .warning { color: var(--mui-palette-warning-main, #ad6d17); }
+                .error { margin: 10px 0 0; color: var(--mui-palette-error-main, #b3261e); font-size: 12px; }
+                .note { margin: 13px 0 0; color: var(--widget-muted); font-size: 10px; }
+                @container (max-width: 480px) {
+                    .widget { padding: clamp(12px, 4cqw, 16px); }
                     .metrics { align-items: stretch; flex-direction: column; }
                     .mode-fields { flex-direction: column; }
                     .map-row { align-items: stretch; flex-direction: column; }
@@ -574,6 +589,10 @@ class RoborockDashboardWidget extends HTMLElement {
         canvas.height = map.height;
         const context = canvas.getContext("2d");
         context.clearRect(0, 0, map.width, map.height);
+        context.fillStyle = getComputedStyle(this).getPropertyValue("--widget-primary").trim();
+        context.fillRect(0, 0, 1, 1);
+        const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+        context.clearRect(0, 0, 1, 1);
         const selectedSegments = new Set(areasForMap
             .filter(area => this.draftAreaIds.has(area.areaId))
             .map(area => area.segmentId));
@@ -583,9 +602,9 @@ class RoborockDashboardWidget extends HTMLElement {
                 if (selectedSegments.has(map.segmentMask[y * map.width + x])) {
                     const displayY = map.height - 1 - y;
                     const offset = (displayY * map.width + x) * 4;
-                    pixels.data[offset] = 38;
-                    pixels.data[offset + 1] = 124;
-                    pixels.data[offset + 2] = 78;
+                    pixels.data[offset] = red;
+                    pixels.data[offset + 1] = green;
+                    pixels.data[offset + 2] = blue;
                     pixels.data[offset + 3] = 110;
                 }
             }

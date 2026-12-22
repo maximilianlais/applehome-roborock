@@ -276,7 +276,7 @@ export class RoborockMatterBridge {
             cleanMode,
             modes: VACUUM_MODES.map(({ label }, index) => ({ index, label })),
             maps: this.maps.map(({ mapId, name }) => ({ mapId, name })),
-            areas: this.areas.map(({ areaId, mapId, name }) => ({ areaId, mapId, name })),
+            areas: this.areas.map(({ areaId, mapId, segmentId, name }) => ({ areaId, mapId, segmentId, name })),
             currentMapId: this.activeMapNumber(),
             currentRoom: this.isLiveMapTrackingActive() ? currentArea?.name || null : null,
             errorCode: errorCode === 38 || errorCode === 39 ? null : errorCode,

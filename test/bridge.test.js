@@ -62,7 +62,7 @@ test("provides VIS widget state including the active room when position is known
     assert.equal(data.battery, 84);
     assert.equal(data.cleanMode, 2);
     assert.equal(data.currentRoom, "Kitchen");
-    assert.deepEqual(data.areas, [{ areaId: 16, mapId: 0, name: "Kitchen" }]);
+    assert.deepEqual(data.areas, [{ areaId: 16, mapId: 0, segmentId: 16, name: "Kitchen" }]);
 
     bridge.status.dock_error_status = 39;
     assert.deepEqual(bridge.getWidgetData().warnings, ["dirtyWater"]);
