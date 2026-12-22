@@ -152,6 +152,27 @@ function operationalError(status, robotState, runMode, vacuumOnly, reportFaults)
     return null;
 }
 
+function getStationWarnings(status = {}) {
+    const dockError = numberStatus(status.dock_error_status);
+    const shortage = numberStatus(status.water_shortage_status);
+    const dockType = numberStatus(status.dock_type);
+    const dss = numberStatus(status.dss);
+    const hasTankWord = dss !== null && dss !== 0 && ![0, 1, 5].includes(dockType);
+    const cleanTank = hasTankWord ? (dss >> 2) & 3 : null;
+    const dirtyTank = hasTankWord ? (dss >> 4) & 3 : null;
+    const refillDock = REFILL_DOCKS.has(dockType);
+    const warnings = [];
+    if (dockError === 38 || cleanTank === 1 ||
+        (cleanTank === null && shortage !== null && shortage !== 0 &&
+            !(refillDock && dockError !== null && dockError !== 38))) {
+        warnings.push("water");
+    }
+    if (dockError === 39 || dirtyTank === 1) {
+        warnings.push("dirtyWater");
+    }
+    return warnings;
+}
+
 function matterModes() {
     return VACUUM_MODES.map((mode, index) => ({
         label: mode.label,
@@ -246,15 +267,7 @@ export class RoborockMatterBridge {
             [MatterOperationalState.CLEANING_MOP, "Cleaning mop"],
             [MatterOperationalState.UPDATING_MAPS, "Updating maps"],
         ]);
-        const dockError = numberStatus(this.status.dock_error_status);
-        const waterShortage = numberStatus(this.status.water_shortage_status);
-        const warnings = [];
-        if (dockError === 38 || waterShortage !== null && waterShortage !== 0) {
-            warnings.push("water");
-        }
-        if (dockError === 39) {
-            warnings.push("dirtyWater");
-        }
+        const errorCode = numberStatus(this.status.error_code);
         return {
             name: this.deviceName(this.config.selectedDeviceId || this.config.deviceId || ""),
             ready: Boolean(this.node),
@@ -266,8 +279,8 @@ export class RoborockMatterBridge {
             areas: this.areas.map(({ areaId, mapId, name }) => ({ areaId, mapId, name })),
             currentMapId: this.activeMapNumber(),
             currentRoom: this.isLiveMapTrackingActive() ? currentArea?.name || null : null,
-            warnings,
-            errorCode: numberStatus(this.status.error_code),
+            errorCode: errorCode === 38 || errorCode === 39 ? null : errorCode,
+            warnings: getStationWarnings(this.status),
         };
     }
 

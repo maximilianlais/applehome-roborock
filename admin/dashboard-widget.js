@@ -181,6 +181,8 @@ class RoborockDashboardWidget extends HTMLElement {
             this.generation++;
             this.instance = instance;
             this.data = null;
+            this.dataSignature = null;
+            this.errorMessage = "";
             this.selectedAreaIds.clear();
             this.selectedMapId = null;
             this.render();
@@ -243,6 +245,16 @@ class RoborockDashboardWidget extends HTMLElement {
                 "Features and room information depend on the device and its interface."],
             missingInstance: ["Adapter-Instanz konfigurieren", "Configure the adapter instance"],
             updateError: ["Status konnte nicht geladen werden", "Could not load status"],
+            Stopped: ["Bereit", "Ready"],
+            Cleaning: ["Reinigt", "Cleaning"],
+            Paused: ["Pausiert", "Paused"],
+            Error: ["Fehler", "Error"],
+            "Returning to dock": ["Fährt zur Station", "Returning to dock"],
+            Charging: ["Lädt", "Charging"],
+            Docked: ["An der Station", "Docked"],
+            "Emptying dust bin": ["Entleert den Staubbehälter", "Emptying dust bin"],
+            "Cleaning mop": ["Reinigt den Mopp", "Cleaning mop"],
+            "Updating maps": ["Aktualisiert Karten", "Updating maps"],
         };
         return labels[key]?.[this.german ? 0 : 1] ?? key;
     }
@@ -259,7 +271,11 @@ class RoborockDashboardWidget extends HTMLElement {
             if (!data || typeof data !== "object" || !Array.isArray(data.maps) || !Array.isArray(data.areas)) {
                 throw new Error("Invalid widget data.");
             }
+            const signature = JSON.stringify(data);
+            const changed = signature !== this.dataSignature;
+            const hadError = Boolean(this.errorMessage);
             this.data = data;
+            this.dataSignature = signature;
             if (!data.maps.some(map => map.mapId === this.selectedMapId)) {
                 this.selectedMapId = data.currentMapId ?? data.maps[0]?.mapId ?? null;
                 this.selectedAreaIds.clear();
@@ -269,7 +285,7 @@ class RoborockDashboardWidget extends HTMLElement {
                 .map(area => area.areaId));
             this.selectedAreaIds = new Set([...this.selectedAreaIds].filter(areaId => availableAreaIds.has(areaId)));
             this.errorMessage = "";
-            this.render();
+            if (changed || hadError) this.render();
         } catch (_error) {
             if (generation !== this.generation) return;
             this.errorMessage = this.text("updateError");
@@ -300,7 +316,7 @@ class RoborockDashboardWidget extends HTMLElement {
         e.h2.textContent = this.text("title");
         e[".badge"].textContent = data?.ready ? `● ${this.text("connected")}` : this.text("disconnected");
         e[".device-name"].textContent = data?.name || "Roborock";
-        e[".state"].textContent = data?.state || this.text("unknown");
+        e[".state"].textContent = data?.state ? this.text(data.state) : this.text("unknown");
         e[".battery span"].textContent = Number.isFinite(data?.battery) ? `${Math.round(data.battery)} %` : "—";
         e[".battery small"].textContent = this.german ? "Akku" : "Battery";
         e[".start"].textContent = this.text("start");
@@ -314,6 +330,8 @@ class RoborockDashboardWidget extends HTMLElement {
         e[".mode-title + span"].textContent = this.text("modeHelp");
         e[".type-label"].textContent = this.text("typeLabel");
         e[".suction-label"].textContent = this.text("suction");
+        e[".clean-type"].setAttribute("aria-label", this.text("mode"));
+        e[".suction-level"].setAttribute("aria-label", this.text("suction"));
         this.renderCleaningTypes();
 
         e[".rooms-title"].textContent = this.text("rooms");
@@ -342,9 +360,9 @@ class RoborockDashboardWidget extends HTMLElement {
         const statusLabel = document.createElement("label");
         statusLabel.textContent = this.text("deviceStatus");
         const statusValue = document.createElement("strong");
-        statusValue.textContent = Number.isFinite(data?.errorCode) && data.errorCode !== 0
-            ? `${this.text("errorCode")}: ${data.errorCode}`
-            : this.text("noWarnings");
+        statusValue.textContent = Number.isFinite(data?.errorCode)
+            ? data.errorCode === 0 ? this.text("noWarnings") : `${this.text("errorCode")}: ${data.errorCode}`
+            : this.text("unknown");
         if (Number.isFinite(data?.errorCode) && data.errorCode !== 0) statusValue.className = "warning";
         status.append(statusLabel, statusValue);
         e[".metrics"].append(status);
@@ -397,7 +415,8 @@ class RoborockDashboardWidget extends HTMLElement {
             const option = document.createElement("option");
             option.value = String(mode.index);
             option.textContent = mode.label;
-            option.selected = currentMode === mode.index || currentMode === 0 && mode.index === 4;
+            option.selected = currentMode === mode.index ||
+                ![3, 4, 5, 6].includes(currentMode) && mode.index === 4;
             suctionSelect.append(option);
         }
         this.elements[".suction-control"].hidden = typeSelect.value !== "vacuum";

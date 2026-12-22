@@ -63,6 +63,26 @@ test("provides VIS widget state including the active room when position is known
     assert.equal(data.cleanMode, 2);
     assert.equal(data.currentRoom, "Kitchen");
     assert.deepEqual(data.areas, [{ areaId: 16, mapId: 0, name: "Kitchen" }]);
+
+    bridge.status.dock_error_status = 39;
+    assert.deepEqual(bridge.getWidgetData().warnings, ["dirtyWater"]);
+    bridge.status.state = 100;
+    assert.equal(bridge.getWidgetData().currentRoom, null);
+});
+
+test("VIS cleaning mode actions accept supported modes only", async () => {
+    const bridge = Object.create(RoborockMatterBridge.prototype);
+    const selectedModes = [];
+    Object.assign(bridge, {
+        node: {},
+        stopped: false,
+        handleCleanMode: async mode => selectedModes.push(mode),
+    });
+
+    await bridge.handleWidgetCommand({ action: "mode", mode: 2 });
+    assert.deepEqual(selectedModes, [2]);
+    await assert.rejects(bridge.handleWidgetCommand({ action: "mode", mode: 99 }),
+        /not available/);
 });
 
 test("VIS room cleaning validates areas and rejects selections across maps", async () => {
