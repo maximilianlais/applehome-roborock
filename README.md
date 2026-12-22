@@ -14,10 +14,10 @@ Eine eigenständige Matter-Bridge, die einen Roborock-Saugroboter als native Sau
 Auf dem angegebenen ioBroker-Host installieren:
 
 ```sh
-iobroker url https://github.com/maximilianlais/ioBroker.AppleHome.Roborock applehome-roborock --host raspberrypi --debug
+iobroker url https://github.com/maximilianlais/AppleHome-Roborock applehome-roborock --host raspberrypi --debug
 ```
 
-`raspberrypi` gegebenenfalls durch den eigenen Hostnamen ersetzen. Der zusätzliche Parameter `applehome-roborock` ist wichtig: Der Repository-Name enthält einen weiteren Punkt und stimmt deshalb nicht mit dem npm-Paket `iobroker.applehome-roborock` bzw. dessen Installationsverzeichnis `node_modules/iobroker.applehome-roborock` überein. Ohne den expliziten Namen sucht der ioBroker-Controller nach einem anderen Verzeichnis und kann trotz erfolgreichem npm-Aufruf mit Fehler 25 abbrechen. Die npm-Warnungen zu Installationsskripten sind davon getrennt zu prüfen; der Fehlercode allein belegt nicht, dass sie die Ursache sind.
+`raspberrypi` gegebenenfalls durch den eigenen Hostnamen ersetzen. Der zusätzliche Parameter `applehome-roborock` ist wichtig: Der Repository-Name stimmt nicht mit dem npm-Paket `iobroker.applehome-roborock` bzw. dessen Installationsverzeichnis `node_modules/iobroker.applehome-roborock` überein. Ohne den expliziten Namen sucht der ioBroker-Controller nach einem anderen Verzeichnis und kann trotz erfolgreichem npm-Aufruf mit Fehler 25 abbrechen. Die npm-Warnungen zu Installationsskripten sind davon getrennt zu prüfen; der Fehlercode allein belegt nicht, dass sie die Ursache sind.
 
 Falls nach der Installation noch keine Instanz vorhanden ist, diese in der ioBroker-Admin-Oberfläche hinzufügen.
 
@@ -82,10 +82,10 @@ An independent Matter bridge that publishes a Roborock robot vacuum as Apple's n
 Install on the specified ioBroker host:
 
 ```sh
-iobroker url https://github.com/maximilianlais/ioBroker.AppleHome.Roborock applehome-roborock --host raspberrypi --debug
+iobroker url https://github.com/maximilianlais/AppleHome-Roborock applehome-roborock --host raspberrypi --debug
 ```
 
-Replace `raspberrypi` with your host name if needed. The additional `applehome-roborock` argument is important: the repository name contains an extra dot and therefore does not match the npm package `iobroker.applehome-roborock` or its installation directory, `node_modules/iobroker.applehome-roborock`. Without the explicit name, the ioBroker controller looks for a different directory and can report error 25 even when npm succeeded. Review npm's install-script warnings separately; the error code alone does not establish that they caused the failure.
+Replace `raspberrypi` with your host name if needed. The additional `applehome-roborock` argument is important: the repository name does not match the npm package `iobroker.applehome-roborock` or its installation directory, `node_modules/iobroker.applehome-roborock`. Without the explicit name, the ioBroker controller looks for a different directory and can report error 25 even when npm succeeded. Review npm's install-script warnings separately; the error code alone does not establish that they caused the failure.
 
 If no instance exists after installation, add one in the ioBroker Admin interface.
 
