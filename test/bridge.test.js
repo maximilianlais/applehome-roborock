@@ -70,6 +70,24 @@ test("provides VIS widget state including the active room when position is known
     assert.equal(bridge.getWidgetData().currentRoom, null);
 });
 
+test("provides touch-selection map only for the robot's currently active floor", async () => {
+    const bridge = Object.create(RoborockMatterBridge.prototype);
+    const map = {
+        width: 2,
+        height: 2,
+        pixels: Buffer.from([135, 7, 255, 143]),
+        robot: null,
+    };
+    bridge.activeMapNumber = () => 0;
+    bridge.fetchLiveMap = async () => map;
+
+    const result = await bridge.getWidgetMap(0);
+    assert.equal(result.mapId, 0);
+    assert.match(result.image, /^data:image\/svg\+xml;base64,/);
+    assert.deepEqual([...Buffer.from(result.segments, "base64")], [16, 255, 255, 17]);
+    await assert.rejects(bridge.getWidgetMap(1), /currently active map/);
+});
+
 test("VIS cleaning mode actions accept supported modes only", async () => {
     const bridge = Object.create(RoborockMatterBridge.prototype);
     const selectedModes = [];

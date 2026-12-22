@@ -5,7 +5,7 @@ import { ModeBase, OperationalState, PowerSource, RvcCleanMode, RvcOperationalSt
 import { RoboticVacuumCleanerDevice } from "@matter/main/devices";
 import { ServiceAreaServer } from "@matter/main/behaviors/service-area";
 import { logDebug, sanitizeDebugValue } from "./debug.js";
-import { parseRoborockMap, renderRoborockMap } from "./rrmap.js";
+import { getRoborockRoomMask, parseRoborockMap, renderRoborockMap } from "./rrmap.js";
 import {
     buildAreas,
     getBatteryAttributes,
@@ -547,6 +547,24 @@ export class RoborockMatterBridge {
             this.liveMapError = error.message;
             throw error;
         }
+    }
+
+    async getWidgetMap(mapId) {
+        const activeMapId = this.activeMapNumber();
+        if (!Number.isInteger(mapId) || mapId !== activeMapId) {
+            throw new Error("Only the robot's currently active map can be selected on the map.");
+        }
+        const map = await this.fetchLiveMap();
+        if (this.activeMapNumber() !== mapId) {
+            throw new Error("The active map changed while the map was being received.");
+        }
+        return {
+            mapId,
+            image: renderRoborockMap(map),
+            mapWidth: map.width,
+            mapHeight: map.height,
+            ...getRoborockRoomMask(map),
+        };
     }
 
     getLiveMapStatus() {

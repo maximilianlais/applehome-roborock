@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRoborockMap, renderRoborockMap } from "../src/rrmap.js";
+import { getRoborockRoomMask, parseRoborockMap, renderRoborockMap } from "../src/rrmap.js";
 
 function mapFixture(pixel, x = 5000, y = 10000) {
     const map = Buffer.alloc(20 + 28 + 4 + 8 + 8);
@@ -47,6 +47,13 @@ test("does not invent a segment on unassigned or out-of-bounds pixels", () => {
     assert.equal(parseRoborockMap(mapFixture(255)).robot.segmentId, null);
     assert.equal(parseRoborockMap(mapFixture(135, 4900)).robot, null);
     assert.equal(parseRoborockMap(mapFixture(135, 5025)).robot.segmentId, 16);
+});
+
+test("provides a compact touch-selection mask matching displayed map orientation", () => {
+    const map = parseRoborockMap(mapFixture(135));
+    const mask = getRoborockRoomMask(map);
+    assert.deepEqual({ width: mask.width, height: mask.height }, { width: 2, height: 2 });
+    assert.deepEqual([...Buffer.from(mask.segments, "base64")], [16, 255, 255, 17]);
 });
 
 test("accepts a checksum block whose data follows the declared map length", () => {

@@ -58,6 +58,14 @@ class RoborockDashboardWidget extends HTMLElement {
                     justify-content: space-between; gap: 10px; }
                 .dialog-head strong { font-size: 16px; }
                 .dialog-map { margin-top: 16px; }
+                .map-hint { margin: 8px 0; color: #718179; font-size: 11px; }
+                .map-frame { position: relative; display: grid; width: 100%; max-height: 42vh;
+                    margin-top: 12px; overflow: hidden; place-items: center; border-radius: 12px;
+                    background: #f5f8f6; touch-action: manipulation; }
+                .map-frame img, .map-frame canvas { position: absolute; inset: 0; display: block;
+                    width: 100%; height: 100%; }
+                .map-frame img { object-fit: fill; }
+                .map-frame canvas { pointer-events: none; }
                 .dialog-rooms { display: grid; gap: 4px; max-height: 42vh; overflow: auto; margin: 14px 0 18px; }
                 .room-option { display: flex; align-items: center; gap: 10px; padding: 10px;
                     border: 1px solid #e8eee9; border-radius: 10px; cursor: pointer; }
@@ -123,6 +131,11 @@ class RoborockDashboardWidget extends HTMLElement {
             <div class="dialog-content">
                 <div class="dialog-head"><strong class="dialog-title"></strong><button class="dialog-close" type="button" aria-label="Close">×</button></div>
                 <select class="dialog-map" aria-label="Map"></select>
+                <p class="map-hint"></p>
+                <div class="map-frame" role="application" aria-label="Tap a room on the map to select it" hidden>
+                    <img alt="Roborock room map" draggable="false">
+                    <canvas aria-hidden="true"></canvas>
+                </div>
                 <div class="dialog-rooms"></div>
                 <div class="dialog-foot"><button class="dialog-cancel" type="button"></button><button class="primary dialog-apply" type="button"></button></div>
             </div>`;
@@ -133,7 +146,7 @@ class RoborockDashboardWidget extends HTMLElement {
             ".suction-level", ".type-label", ".suction-label", ".rooms-title", ".rooms-title + span",
             ".suction-control", ".room-button", ".room-summary",
             ".current", ".dialog-title", ".dialog-close", ".dialog-map", ".dialog-rooms",
-            ".dialog-cancel", ".dialog-apply",
+            ".dialog-cancel", ".dialog-apply", ".map-hint", ".map-frame", ".map-frame img", ".map-frame canvas",
             ".station-title", ".station-title + span", ".metrics", ".error", ".note",
         ].map(selector => [selector, root.querySelector(selector)]));
         this.generation = 0;
@@ -143,6 +156,10 @@ class RoborockDashboardWidget extends HTMLElement {
         this.draftAreaIds = new Set();
         this.draftMapId = null;
         this.data = null;
+        this.mapData = null;
+        this.mapRequestGeneration = 0;
+        this.mapError = "";
+        this.mapLoading = false;
         this.dialog = dialog;
         this.elements[".clean-type"].addEventListener("change", () => void this.updateCleaningMode());
         this.elements[".suction-level"].addEventListener("change", () => void this.updateCleaningMode());
@@ -150,10 +167,18 @@ class RoborockDashboardWidget extends HTMLElement {
         this.elements[".dialog-map"].addEventListener("change", () => {
             this.draftMapId = Number(this.elements[".dialog-map"].value);
             this.draftAreaIds.clear();
+            this.mapData = null;
+            this.mapError = "";
             this.renderRoomDialog();
+            void this.loadWidgetMap();
         });
         this.elements[".dialog-close"].addEventListener("click", () => dialog.close());
         this.elements[".dialog-cancel"].addEventListener("click", () => dialog.close());
+        dialog.addEventListener("close", () => {
+            this.mapRequestGeneration++;
+            this.mapLoading = false;
+        });
+        this.elements[".map-frame"].addEventListener("click", event => this.selectRoomAtPoint(event));
         this.elements[".dialog-apply"].addEventListener("click", () => {
             this.selectedMapId = this.draftMapId;
             this.selectedAreaIds = new Set(this.draftAreaIds);
@@ -179,9 +204,13 @@ class RoborockDashboardWidget extends HTMLElement {
         const instance = value?.instance;
         if (this.instance !== instance) {
             this.generation++;
+            this.mapRequestGeneration++;
             this.instance = instance;
             this.data = null;
             this.dataSignature = null;
+            this.mapData = null;
+            this.mapError = "";
+            this.mapLoading = false;
             this.errorMessage = "";
             this.selectedAreaIds.clear();
             this.selectedMapId = null;
@@ -227,6 +256,13 @@ class RoborockDashboardWidget extends HTMLElement {
             rooms: ["Räume reinigen", "Clean rooms"],
             roomsHelp: ["Eine Karte pro Auftrag", "One map per job"],
             chooseRooms: ["Räume auswählen", "Select rooms"],
+            touchRoom: ["Tippe auf der Karte auf einen Raum, um ihn auszuwählen.", "Tap a room on the map to select it."],
+            mapOnlyActive: ["Die Karte kann nur für das aktuell aktive Stockwerk geladen werden. Räume bleiben unten auswählbar.",
+                "Only the currently active floor can be shown on the map. You can still select rooms below."],
+            mapUnavailable: ["Karte nicht verfügbar. Räume können unten ausgewählt werden.",
+                "Map unavailable. You can select rooms below."],
+            mapLoading: ["Karte wird geladen…", "Loading map…"],
+            mapEmptyTap: ["Tippe auf einen eingefärbten Raum.", "Tap a colored room area."],
             noRoomsSelected: ["Keine Räume ausgewählt · komplette Reinigung", "No rooms selected · full clean"],
             applyRooms: ["Auswahl übernehmen", "Apply selection"],
             cancel: ["Abbrechen", "Cancel"],
@@ -435,8 +471,106 @@ class RoborockDashboardWidget extends HTMLElement {
         if (!this.data?.maps.length || this.busy) return;
         this.draftMapId = this.selectedMapId ?? this.data.maps[0].mapId;
         this.draftAreaIds = new Set(this.selectedAreaIds);
+        this.mapData = null;
+        this.mapError = "";
         this.renderRoomDialog();
         this.dialog.showModal();
+        void this.loadWidgetMap();
+    }
+
+    async loadWidgetMap() {
+        const generation = ++this.mapRequestGeneration;
+        const mapId = this.draftMapId;
+        this.mapLoading = true;
+        this.mapError = "";
+        this.renderRoomDialog();
+        try {
+            const result = await this.connection.sendTo(this.instance, "getWidgetMap", { mapId });
+            if (generation !== this.mapRequestGeneration || !this.dialog.open) return;
+            if (result?.error) throw new Error(result.error);
+            if (!result || result.mapId !== mapId || typeof result.image !== "string" ||
+                !result.image.startsWith("data:image/svg+xml;base64,") ||
+                !Number.isInteger(result.width) || !Number.isInteger(result.height) ||
+                typeof result.segments !== "string") {
+                throw new Error("Invalid room map response.");
+            }
+            const segments = Uint8Array.from(atob(result.segments), character => character.charCodeAt(0));
+            if (segments.length !== result.width * result.height || segments.length > 512 * 512) {
+                throw new Error("Invalid room selection data.");
+            }
+            this.mapData = { ...result, segmentMask: segments };
+            this.mapError = "";
+        } catch (_error) {
+            if (generation !== this.mapRequestGeneration || !this.dialog.open) return;
+            this.mapData = null;
+            this.mapError = this.data?.currentMapId === mapId ? this.text("mapUnavailable") : this.text("mapOnlyActive");
+        } finally {
+            if (generation === this.mapRequestGeneration && this.dialog.open) {
+                this.mapLoading = false;
+                this.renderRoomDialog();
+            }
+        }
+    }
+
+    selectRoomAtPoint(event) {
+        const map = this.mapData;
+        if (!map || map.mapId !== this.draftMapId) return;
+        const bounds = this.elements[".map-frame"].getBoundingClientRect();
+        const x = Math.floor((event.clientX - bounds.left) / bounds.width * map.width);
+        const displayedY = Math.floor((event.clientY - bounds.top) / bounds.height * map.height);
+        const y = map.height - 1 - displayedY;
+        if (x < 0 || y < 0 || x >= map.width || y >= map.height) return;
+        const segmentId = map.segmentMask[y * map.width + x];
+        const area = this.data.areas.find(item => item.mapId === map.mapId && item.segmentId === segmentId);
+        if (!area) {
+            this.mapError = this.text("mapEmptyTap");
+            this.renderRoomDialog();
+            return;
+        }
+        this.mapError = "";
+        if (this.draftAreaIds.has(area.areaId)) this.draftAreaIds.delete(area.areaId);
+        else this.draftAreaIds.add(area.areaId);
+        this.renderRoomDialog();
+    }
+
+    renderMapSelection() {
+        const mapFrame = this.elements[".map-frame"];
+        const image = this.elements[".map-frame img"];
+        const canvas = this.elements[".map-frame canvas"];
+        const hint = this.elements[".map-hint"];
+        const map = this.mapData;
+        const areasForMap = this.data?.areas.filter(area => area.mapId === this.draftMapId) || [];
+        const displayAvailable = map && map.mapId === this.draftMapId;
+        mapFrame.hidden = !displayAvailable;
+        image.src = displayAvailable ? map.image : "";
+        image.alt = `${this.data.maps.find(item => item.mapId === this.draftMapId)?.name || "Roborock"} room map`;
+        mapFrame.style.aspectRatio = displayAvailable ? `${map.width} / ${map.height}` : "";
+        hint.textContent = this.mapLoading ? this.text("mapLoading")
+            : displayAvailable ? this.text("touchRoom")
+                : this.mapError || (areasForMap.length ? this.text("mapOnlyActive") : this.text("noRooms"));
+        if (!displayAvailable) return;
+
+        canvas.width = map.width;
+        canvas.height = map.height;
+        const context = canvas.getContext("2d");
+        context.clearRect(0, 0, map.width, map.height);
+        const selectedSegments = new Set(areasForMap
+            .filter(area => this.draftAreaIds.has(area.areaId))
+            .map(area => area.segmentId));
+        const pixels = context.createImageData(map.width, map.height);
+        for (let y = 0; y < map.height; y++) {
+            for (let x = 0; x < map.width; x++) {
+                if (selectedSegments.has(map.segmentMask[y * map.width + x])) {
+                    const displayY = map.height - 1 - y;
+                    const offset = (displayY * map.width + x) * 4;
+                    pixels.data[offset] = 38;
+                    pixels.data[offset + 1] = 124;
+                    pixels.data[offset + 2] = 78;
+                    pixels.data[offset + 3] = 110;
+                }
+            }
+        }
+        context.putImageData(pixels, 0, 0);
     }
 
     renderRoomDialog() {
@@ -481,6 +615,7 @@ class RoborockDashboardWidget extends HTMLElement {
         e[".dialog-cancel"].textContent = this.text("cancel");
         e[".dialog-apply"].textContent = this.text("applyRooms");
         e[".dialog-apply"].disabled = this.busy;
+        this.renderMapSelection();
     }
 }
 
