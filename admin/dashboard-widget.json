@@ -1,0 +1,13 @@
+{
+  "manifestVersion": 1,
+  "tag": "applehome-roborock-widget",
+  "name": { "en": "Roborock control", "de": "Roborock-Steuerung" },
+  "icon": "Screenshot.png",
+  "module": "dashboard-widget.js",
+  "settings": {
+    "type": "panel",
+    "items": {
+      "instance": { "type": "text", "label": "Roborock adapter instance" }
+    }
+  }
+}

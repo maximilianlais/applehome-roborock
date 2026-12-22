@@ -227,6 +227,94 @@ export class RoborockMatterBridge {
         return `Connected Matter controller(s): ${sessions.length}.`;
     }
 
+    getWidgetData() {
+        const robotState = getRobotOperationalState(this.status, this.lastRobotOperationalState);
+        const runMode = getRunMode(this.status, this.lastRunMode, this.lastRobotOperationalState);
+        const cleanMode = this.resolveCleanMode(this.status, runMode);
+        const battery = numberStatus(this.status.battery);
+        const serviceArea = this.endpoint?.stateOf(RoborockServiceAreaServer);
+        const currentArea = this.areas.find(area => area.areaId === serviceArea?.currentArea);
+        const stateLabels = new Map([
+            [MatterOperationalState.STOPPED, "Stopped"],
+            [MatterOperationalState.RUNNING, "Cleaning"],
+            [MatterOperationalState.PAUSED, "Paused"],
+            [MatterOperationalState.ERROR, "Error"],
+            [MatterOperationalState.SEEKING_CHARGER, "Returning to dock"],
+            [MatterOperationalState.CHARGING, "Charging"],
+            [MatterOperationalState.DOCKED, "Docked"],
+            [MatterOperationalState.EMPTYING_DUST_BIN, "Emptying dust bin"],
+            [MatterOperationalState.CLEANING_MOP, "Cleaning mop"],
+            [MatterOperationalState.UPDATING_MAPS, "Updating maps"],
+        ]);
+        const dockError = numberStatus(this.status.dock_error_status);
+        const waterShortage = numberStatus(this.status.water_shortage_status);
+        const warnings = [];
+        if (dockError === 38 || waterShortage !== null && waterShortage !== 0) {
+            warnings.push("water");
+        }
+        if (dockError === 39) {
+            warnings.push("dirtyWater");
+        }
+        return {
+            name: this.deviceName(this.config.selectedDeviceId || this.config.deviceId || ""),
+            ready: Boolean(this.node),
+            state: stateLabels.get(robotState) || "Unknown",
+            battery,
+            cleanMode,
+            modes: VACUUM_MODES.map(({ label }, index) => ({ index, label })),
+            maps: this.maps.map(({ mapId, name }) => ({ mapId, name })),
+            areas: this.areas.map(({ areaId, mapId, name }) => ({ areaId, mapId, name })),
+            currentMapId: this.activeMapNumber(),
+            currentRoom: this.isLiveMapTrackingActive() ? currentArea?.name || null : null,
+            warnings,
+            errorCode: numberStatus(this.status.error_code),
+        };
+    }
+
+    async handleWidgetCommand(message = {}) {
+        if (this.stopped || !this.node) {
+            throw new Error("The Roborock bridge is not running.");
+        }
+        switch (message.action) {
+            case "mode": {
+                const mode = Number(message.mode);
+                if (!Number.isInteger(mode) || !VACUUM_MODES[mode]) {
+                    throw new Error("The selected cleaning mode is not available.");
+                }
+                await this.handleCleanMode(mode);
+                return;
+            }
+            case "start": {
+                const areaIds = message.areaIds ?? [];
+                if (!Array.isArray(areaIds) || areaIds.some(id => !Number.isSafeInteger(id))) {
+                    throw new Error("The selected rooms are invalid.");
+                }
+                const selection = groupSelectedAreas(areaIds, this.areas);
+                if (selection?.error) {
+                    throw new Error(selection.error);
+                }
+                await this.runCleaningCommand(() => selection
+                    ? this.startRoomCleaning(selection, "VIS widget room cleaning")
+                    : this.sendCommand("app_start"));
+                return;
+            }
+            case "pause":
+                await this.sendCommand("app_pause");
+                return;
+            case "resume":
+                await this.resumeCleaning();
+                return;
+            case "stop":
+                await this.sendCommand("app_stop");
+                return;
+            case "dock":
+                await this.sendCommand("app_charge");
+                return;
+            default:
+                throw new Error("The requested Roborock action is not available.");
+        }
+    }
+
     async start() {
         if (String(this.config.loginMethod || "cloud") === "cloud") {
             await this.startDirect();
