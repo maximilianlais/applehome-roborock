@@ -59,7 +59,7 @@ class RoborockDashboardWidget extends HTMLElement {
                 .dialog-head strong { font-size: 16px; }
                 .dialog-map { margin-top: 16px; }
                 .map-hint { margin: 8px 0; color: #718179; font-size: 11px; }
-                .map-frame { position: relative; display: grid; width: 100%; max-height: 42vh;
+                .map-frame { position: relative; display: grid; max-width: 100%;
                     margin-top: 12px; overflow: hidden; place-items: center; border-radius: 12px;
                     background: #f5f8f6; touch-action: manipulation; }
                 .map-frame img, .map-frame canvas { position: absolute; inset: 0; display: block;
@@ -193,6 +193,9 @@ class RoborockDashboardWidget extends HTMLElement {
             void this.runAction(action);
         });
         this.elements[".dock"].addEventListener("click", () => void this.runAction("dock"));
+        this.resizeHandler = () => {
+            if (this.dialog.open && this.mapData) this.renderRoomDialog();
+        };
     }
 
     set socket(value) {
@@ -220,13 +223,17 @@ class RoborockDashboardWidget extends HTMLElement {
     }
 
     connectedCallback() {
+        window.addEventListener("resize", this.resizeHandler);
         this.timer = setInterval(() => void this.refresh(), 5000);
         void this.refresh();
     }
 
     disconnectedCallback() {
         this.generation++;
+        this.mapRequestGeneration++;
         clearInterval(this.timer);
+        window.removeEventListener("resize", this.resizeHandler);
+        if (this.dialog.open) this.dialog.close();
     }
 
     get german() {
@@ -469,8 +476,10 @@ class RoborockDashboardWidget extends HTMLElement {
 
     openRoomDialog() {
         if (!this.data?.maps.length || this.busy) return;
-        this.draftMapId = this.selectedMapId ?? this.data.maps[0].mapId;
-        this.draftAreaIds = new Set(this.selectedAreaIds);
+        const activeMapIsAvailable = this.data.maps.some(map => map.mapId === this.data.currentMapId);
+        this.draftMapId = activeMapIsAvailable ? this.data.currentMapId : this.selectedMapId ?? this.data.maps[0].mapId;
+        this.draftAreaIds = new Set([...this.selectedAreaIds].filter(areaId =>
+            this.data.areas.some(area => area.areaId === areaId && area.mapId === this.draftMapId)));
         this.mapData = null;
         this.mapError = "";
         this.renderRoomDialog();
@@ -491,6 +500,7 @@ class RoborockDashboardWidget extends HTMLElement {
             if (!result || result.mapId !== mapId || typeof result.image !== "string" ||
                 !result.image.startsWith("data:image/svg+xml;base64,") ||
                 !Number.isInteger(result.width) || !Number.isInteger(result.height) ||
+                !Number.isInteger(result.mapWidth) || !Number.isInteger(result.mapHeight) ||
                 typeof result.segments !== "string") {
                 throw new Error("Invalid room map response.");
             }
@@ -542,11 +552,21 @@ class RoborockDashboardWidget extends HTMLElement {
         const areasForMap = this.data?.areas.filter(area => area.mapId === this.draftMapId) || [];
         const displayAvailable = map && map.mapId === this.draftMapId;
         mapFrame.hidden = !displayAvailable;
-        image.src = displayAvailable ? map.image : "";
+        if (displayAvailable) image.src = map.image;
+        else image.removeAttribute("src");
         image.alt = `${this.data.maps.find(item => item.mapId === this.draftMapId)?.name || "Roborock"} room map`;
-        mapFrame.style.aspectRatio = displayAvailable ? `${map.width} / ${map.height}` : "";
+        mapFrame.style.aspectRatio = displayAvailable ? `${map.mapWidth} / ${map.mapHeight}` : "";
+        if (displayAvailable) {
+            const parent = mapFrame.parentElement;
+            const parentStyle = getComputedStyle(parent);
+            const availableWidth = parent.clientWidth -
+                parseFloat(parentStyle.paddingLeft) - parseFloat(parentStyle.paddingRight);
+            const scale = Math.min(availableWidth / map.mapWidth, window.innerHeight * 0.42 / map.mapHeight);
+            mapFrame.style.width = `${Math.floor(map.mapWidth * scale)}px`;
+            mapFrame.style.height = `${Math.floor(map.mapHeight * scale)}px`;
+        }
         hint.textContent = this.mapLoading ? this.text("mapLoading")
-            : displayAvailable ? this.text("touchRoom")
+            : displayAvailable ? this.mapError || this.text("touchRoom")
                 : this.mapError || (areasForMap.length ? this.text("mapOnlyActive") : this.text("noRooms"));
         if (!displayAvailable) return;
 
