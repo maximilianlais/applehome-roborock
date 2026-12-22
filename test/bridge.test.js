@@ -39,6 +39,93 @@ test("provides the Matter QR code and reports active controller sessions", () =>
     assert.equal(bridge.getMatterConnectionStatus(), "Connected Matter controller(s): 1.");
 });
 
+test("provides VIS widget state including the active room when position is known", () => {
+    const bridge = Object.create(RoborockMatterBridge.prototype);
+    Object.assign(bridge, {
+        adapter: { config: { deviceName: "Roborock test" } },
+        status: { state: 5, battery: 84, fan_power: 102, water_box_mode: 203, map_status: 0 },
+        lastRobotOperationalState: null,
+        lastRunMode: MatterRunMode.IDLE,
+        lastCleanMode: null,
+        selectedCleanMode: null,
+        cleanModePendingUntil: 0,
+        hasLiveCleanMode: false,
+        maps: [{ mapId: 0, name: "Ground floor" }],
+        areas: [{ areaId: 16, mapId: 0, segmentId: 16, name: "Kitchen" }],
+        endpoint: { stateOf: () => ({ currentArea: 16 }) },
+    });
+
+    const data = bridge.getWidgetData();
+
+    assert.equal(data.name, "Roborock test");
+    assert.equal(data.state, "Cleaning");
+    assert.equal(data.battery, 84);
+    assert.equal(data.cleanMode, 2);
+    assert.equal(data.currentRoom, "Kitchen");
+    assert.deepEqual(data.areas, [{ areaId: 16, mapId: 0, name: "Kitchen" }]);
+
+    bridge.status.dock_error_status = 39;
+    assert.deepEqual(bridge.getWidgetData().warnings, ["dirtyWater"]);
+    bridge.status.state = 100;
+    assert.equal(bridge.getWidgetData().currentRoom, null);
+});
+
+test("provides touch-selection map only for the robot's currently active floor", async () => {
+    const bridge = Object.create(RoborockMatterBridge.prototype);
+    const map = {
+        width: 2,
+        height: 2,
+        pixels: Buffer.from([135, 7, 255, 143]),
+        robot: null,
+    };
+    bridge.activeMapNumber = () => 0;
+    bridge.fetchLiveMap = async () => map;
+
+    const result = await bridge.getWidgetMap(0);
+    assert.equal(result.mapId, 0);
+    assert.match(result.image, /^data:image\/svg\+xml;base64,/);
+    assert.deepEqual([...Buffer.from(result.segments, "base64")], [16, 255, 255, 17]);
+    await assert.rejects(bridge.getWidgetMap(1), /currently active map/);
+});
+
+test("VIS cleaning mode actions accept supported modes only", async () => {
+    const bridge = Object.create(RoborockMatterBridge.prototype);
+    const selectedModes = [];
+    Object.assign(bridge, {
+        node: {},
+        stopped: false,
+        handleCleanMode: async mode => selectedModes.push(mode),
+    });
+
+    await bridge.handleWidgetCommand({ action: "mode", mode: 2 });
+    assert.deepEqual(selectedModes, [2]);
+    await assert.rejects(bridge.handleWidgetCommand({ action: "mode", mode: 99 }),
+        /not available/);
+});
+
+test("VIS room cleaning validates areas and rejects selections across maps", async () => {
+    const bridge = Object.create(RoborockMatterBridge.prototype);
+    const starts = [];
+    Object.assign(bridge, {
+        node: {},
+        stopped: false,
+        areas: [
+            { areaId: 16, mapId: 0, segmentId: 16 },
+            { areaId: 17, mapId: 1, segmentId: 17 },
+        ],
+        runCleaningCommand: async command => command(),
+        startRoomCleaning: async selection => starts.push(selection),
+    });
+
+    await bridge.handleWidgetCommand({ action: "start", areaIds: [16] });
+    assert.equal(starts.length, 1);
+    assert.deepEqual(starts[0], { mapId: 0, areaIds: [16], segmentIds: [16] });
+    await assert.rejects(bridge.handleWidgetCommand({ action: "start", areaIds: [16, 17] }),
+        /one map at a time/);
+    await assert.rejects(bridge.handleWidgetCommand({ action: "start", areaIds: ["16"] }),
+        /invalid/);
+});
+
 test("uses the adapter configuration loaded after bridge construction", async () => {
     const adapter = { config: {} };
     const bridge = new RoborockMatterBridge(adapter);

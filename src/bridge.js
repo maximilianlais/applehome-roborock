@@ -5,7 +5,7 @@ import { ModeBase, OperationalState, PowerSource, RvcCleanMode, RvcOperationalSt
 import { RoboticVacuumCleanerDevice } from "@matter/main/devices";
 import { ServiceAreaServer } from "@matter/main/behaviors/service-area";
 import { logDebug, sanitizeDebugValue } from "./debug.js";
-import { parseRoborockMap, renderRoborockMap } from "./rrmap.js";
+import { getRoborockRoomMask, parseRoborockMap, renderRoborockMap } from "./rrmap.js";
 import {
     buildAreas,
     getBatteryAttributes,
@@ -152,6 +152,27 @@ function operationalError(status, robotState, runMode, vacuumOnly, reportFaults)
     return null;
 }
 
+function getStationWarnings(status = {}) {
+    const dockError = numberStatus(status.dock_error_status);
+    const shortage = numberStatus(status.water_shortage_status);
+    const dockType = numberStatus(status.dock_type);
+    const dss = numberStatus(status.dss);
+    const hasTankWord = dss !== null && dss !== 0 && ![0, 1, 5].includes(dockType);
+    const cleanTank = hasTankWord ? (dss >> 2) & 3 : null;
+    const dirtyTank = hasTankWord ? (dss >> 4) & 3 : null;
+    const refillDock = REFILL_DOCKS.has(dockType);
+    const warnings = [];
+    if (dockError === 38 || cleanTank === 1 ||
+        (cleanTank === null && shortage !== null && shortage !== 0 &&
+            !(refillDock && dockError !== null && dockError !== 38))) {
+        warnings.push("water");
+    }
+    if (dockError === 39 || dirtyTank === 1) {
+        warnings.push("dirtyWater");
+    }
+    return warnings;
+}
+
 function matterModes() {
     return VACUUM_MODES.map((mode, index) => ({
         label: mode.label,
@@ -225,6 +246,86 @@ export class RoborockMatterBridge {
             return "No Matter controller connected.";
         }
         return `Connected Matter controller(s): ${sessions.length}.`;
+    }
+
+    getWidgetData() {
+        const robotState = getRobotOperationalState(this.status, this.lastRobotOperationalState);
+        const runMode = getRunMode(this.status, this.lastRunMode, this.lastRobotOperationalState);
+        const cleanMode = this.resolveCleanMode(this.status, runMode);
+        const battery = numberStatus(this.status.battery);
+        const serviceArea = this.endpoint?.stateOf(RoborockServiceAreaServer);
+        const currentArea = this.areas.find(area => area.areaId === serviceArea?.currentArea);
+        const stateLabels = new Map([
+            [MatterOperationalState.STOPPED, "Stopped"],
+            [MatterOperationalState.RUNNING, "Cleaning"],
+            [MatterOperationalState.PAUSED, "Paused"],
+            [MatterOperationalState.ERROR, "Error"],
+            [MatterOperationalState.SEEKING_CHARGER, "Returning to dock"],
+            [MatterOperationalState.CHARGING, "Charging"],
+            [MatterOperationalState.DOCKED, "Docked"],
+            [MatterOperationalState.EMPTYING_DUST_BIN, "Emptying dust bin"],
+            [MatterOperationalState.CLEANING_MOP, "Cleaning mop"],
+            [MatterOperationalState.UPDATING_MAPS, "Updating maps"],
+        ]);
+        const errorCode = numberStatus(this.status.error_code);
+        return {
+            name: this.deviceName(this.config.selectedDeviceId || this.config.deviceId || ""),
+            ready: Boolean(this.node),
+            state: stateLabels.get(robotState) || "Unknown",
+            battery,
+            cleanMode,
+            modes: VACUUM_MODES.map(({ label }, index) => ({ index, label })),
+            maps: this.maps.map(({ mapId, name }) => ({ mapId, name })),
+            areas: this.areas.map(({ areaId, mapId, name }) => ({ areaId, mapId, name })),
+            currentMapId: this.activeMapNumber(),
+            currentRoom: this.isLiveMapTrackingActive() ? currentArea?.name || null : null,
+            errorCode: errorCode === 38 || errorCode === 39 ? null : errorCode,
+            warnings: getStationWarnings(this.status),
+        };
+    }
+
+    async handleWidgetCommand(message = {}) {
+        if (this.stopped || !this.node) {
+            throw new Error("The Roborock bridge is not running.");
+        }
+        switch (message.action) {
+            case "mode": {
+                const mode = Number(message.mode);
+                if (!Number.isInteger(mode) || !VACUUM_MODES[mode]) {
+                    throw new Error("The selected cleaning mode is not available.");
+                }
+                await this.handleCleanMode(mode);
+                return;
+            }
+            case "start": {
+                const areaIds = message.areaIds ?? [];
+                if (!Array.isArray(areaIds) || areaIds.some(id => !Number.isSafeInteger(id))) {
+                    throw new Error("The selected rooms are invalid.");
+                }
+                const selection = groupSelectedAreas(areaIds, this.areas);
+                if (selection?.error) {
+                    throw new Error(selection.error);
+                }
+                await this.runCleaningCommand(() => selection
+                    ? this.startRoomCleaning(selection, "VIS widget room cleaning")
+                    : this.sendCommand("app_start"));
+                return;
+            }
+            case "pause":
+                await this.sendCommand("app_pause");
+                return;
+            case "resume":
+                await this.resumeCleaning();
+                return;
+            case "stop":
+                await this.sendCommand("app_stop");
+                return;
+            case "dock":
+                await this.sendCommand("app_charge");
+                return;
+            default:
+                throw new Error("The requested Roborock action is not available.");
+        }
     }
 
     async start() {
@@ -446,6 +547,24 @@ export class RoborockMatterBridge {
             this.liveMapError = error.message;
             throw error;
         }
+    }
+
+    async getWidgetMap(mapId) {
+        const activeMapId = this.activeMapNumber();
+        if (!Number.isInteger(mapId) || mapId !== activeMapId) {
+            throw new Error("Only the robot's currently active map can be selected on the map.");
+        }
+        const map = await this.fetchLiveMap();
+        if (this.activeMapNumber() !== mapId) {
+            throw new Error("The active map changed while the map was being received.");
+        }
+        return {
+            mapId,
+            image: renderRoborockMap(map),
+            mapWidth: map.width,
+            mapHeight: map.height,
+            ...getRoborockRoomMask(map),
+        };
     }
 
     getLiveMapStatus() {

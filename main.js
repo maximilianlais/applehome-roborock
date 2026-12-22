@@ -52,6 +52,29 @@ class AppleHomeRoborock extends utils.Adapter {
             }
             return;
         }
+        if (obj.command === "getWidgetData") {
+            this.sendTo(obj.from, obj.command, this.bridge.getWidgetData(), obj.callback);
+            return;
+        }
+        if (obj.command === "getWidgetMap") {
+            try {
+                this.sendTo(obj.from, obj.command, await this.bridge.getWidgetMap(obj.message?.mapId), obj.callback);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                this.sendTo(obj.from, obj.command, { error: message }, obj.callback);
+            }
+            return;
+        }
+        if (obj.command === "runWidgetCommand") {
+            try {
+                await this.bridge.handleWidgetCommand(obj.message || {});
+                this.sendTo(obj.from, obj.command, { ok: true }, obj.callback);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                this.sendTo(obj.from, obj.command, { error: message }, obj.callback);
+            }
+            return;
+        }
         if (!["getRoborockDevices", "testRoborockLogin"].includes(obj.command)) {
             return;
         }

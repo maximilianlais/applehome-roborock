@@ -97,3 +97,19 @@ export function renderRoborockMap(map) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${map.width} ${map.height}" shape-rendering="crispEdges"><g transform="translate(0 ${map.height}) scale(1 -1)">${shapes}${marker}</g></svg>`;
     return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
+
+export function getRoborockRoomMask(map) {
+    const step = Math.max(1, Math.ceil(Math.max(map.width, map.height) / 512));
+    const width = Math.ceil(map.width / step);
+    const height = Math.ceil(map.height / step);
+    const segments = Buffer.alloc(width * height, 255);
+    for (let y = 0, row = 0; y < map.height; y += step, row++) {
+        for (let x = 0, column = 0; x < map.width; x += step, column++) {
+            const pixel = map.pixels[y * map.width + x];
+            if (pixel !== 255 && pixel !== 7 && (pixel & 7) === 7) {
+                segments[row * width + column] = pixel >> 3;
+            }
+        }
+    }
+    return { width, height, segments: segments.toString("base64") };
+}
