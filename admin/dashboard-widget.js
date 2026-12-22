@@ -7,6 +7,7 @@ class RoborockDashboardWidget extends HTMLElement {
                 :host { display: block; width: 100%; height: 100%; min-height: 360px; color: #172620;
                     font: 14px system-ui, sans-serif; }
                 * { box-sizing: border-box; }
+                [hidden] { display: none !important; }
                 .widget { width: 100%; height: 100%; overflow: auto; padding: 22px; background: #fff;
                     border: 1px solid #e8eee9; border-radius: 20px; box-shadow: 0 8px 24px #263e3110; }
                 .top, .device, .buttons, .section, .metrics, .map-row { display: flex; align-items: center;
@@ -38,17 +39,31 @@ class RoborockDashboardWidget extends HTMLElement {
                 .section { margin: 20px 0 9px; }
                 .section strong { font-size: 13px; }
                 .section span { text-align: right; }
-                .modes, .rooms { display: flex; flex-wrap: wrap; gap: 7px; }
-                .choice { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px;
-                    border: 1px solid #e1e9e3; border-radius: 100px; color: #43564a; cursor: pointer;
-                    font-size: 11px; }
-                .choice.selected { border-color: #9ec9ad; background: #e9f5ee; color: #267c4e; }
-                .choice input { margin: 0; accent-color: #267c4e; }
+                .mode-fields { display: flex; gap: 9px; }
+                .mode-control { display: grid; flex: 1; gap: 5px; min-width: 0; color: #718179; font-size: 10px; }
+                .mode-fields select { width: 100%; }
+                .room-button { border-color: #267c4e; background: #267c4e; color: #fff; }
+                .room-summary { margin-top: 6px; }
                 .map-row { justify-content: start; flex-wrap: wrap; }
                 select { flex: 1; min-width: 130px; padding: 9px 10px; }
                 .current { display: inline-flex; align-items: center; gap: 7px; color: #267c4e;
                     font-size: 11px; font-weight: 650; }
                 .dot { width: 8px; height: 8px; border-radius: 50%; background: #2e9a5d; }
+                dialog { width: min(440px, calc(100% - 32px)); max-width: 440px; max-height: 85%;
+                    padding: 0; border: 0; border-radius: 18px; color: #172620;
+                    box-shadow: 0 20px 70px #0003; font: inherit; }
+                dialog::backdrop { background: #10251c88; }
+                .dialog-content { padding: 20px; }
+                .dialog-head, .dialog-foot { display: flex; align-items: center;
+                    justify-content: space-between; gap: 10px; }
+                .dialog-head strong { font-size: 16px; }
+                .dialog-map { margin-top: 16px; }
+                .dialog-rooms { display: grid; gap: 4px; max-height: 42vh; overflow: auto; margin: 14px 0 18px; }
+                .room-option { display: flex; align-items: center; gap: 10px; padding: 10px;
+                    border: 1px solid #e8eee9; border-radius: 10px; cursor: pointer; }
+                .room-option input { width: 17px; height: 17px; accent-color: #267c4e; }
+                .dialog-foot { justify-content: flex-end; }
+                .dialog-foot button { padding: 9px 12px; }
                 .metrics { align-items: stretch; }
                 .metric { flex: 1; min-width: 0; padding: 11px; border: 1px solid #edf1ee;
                     border-radius: 11px; background: #f7f9f8; }
@@ -60,8 +75,9 @@ class RoborockDashboardWidget extends HTMLElement {
                 @media (max-width: 480px) {
                     .widget { padding: 16px; }
                     .metrics { align-items: stretch; flex-direction: column; }
+                    .mode-fields { flex-direction: column; }
                     .map-row { align-items: stretch; flex-direction: column; }
-                    select { width: 100%; }
+                    .current { align-self: flex-start; }
                 }
             </style>
             <main class="widget">
@@ -81,12 +97,18 @@ class RoborockDashboardWidget extends HTMLElement {
                 </div>
                 <section>
                     <div class="section"><strong class="mode-title"></strong><span></span></div>
-                    <div class="modes"></div>
+                    <div class="mode-fields">
+                        <label class="mode-control"><span class="type-label"></span><select class="clean-type" aria-label="Cleaning type"></select></label>
+                        <label class="mode-control suction-control"><span class="suction-label"></span><select class="suction-level" aria-label="Suction level"></select></label>
+                    </div>
                 </section>
                 <section>
                     <div class="section"><strong class="rooms-title"></strong><span></span></div>
-                    <div class="map-row"><select aria-label="Map"></select><span class="current"><i class="dot"></i></span></div>
-                    <div class="rooms"></div>
+                    <div class="map-row">
+                        <button class="room-button"></button>
+                        <span class="current"><i class="dot"></i></span>
+                    </div>
+                    <div class="muted room-summary"></div>
                 </section>
                 <section>
                     <div class="section"><strong class="station-title"></strong><span></span></div>
@@ -95,20 +117,47 @@ class RoborockDashboardWidget extends HTMLElement {
                 <div class="error" role="alert"></div>
                 <p class="note"></p>
             </main>`;
+        const dialog = document.createElement("dialog");
+        dialog.className = "room-dialog";
+        dialog.innerHTML = `
+            <div class="dialog-content">
+                <div class="dialog-head"><strong class="dialog-title"></strong><button class="dialog-close" type="button" aria-label="Close">×</button></div>
+                <select class="dialog-map" aria-label="Map"></select>
+                <div class="dialog-rooms"></div>
+                <div class="dialog-foot"><button class="dialog-cancel" type="button"></button><button class="primary dialog-apply" type="button"></button></div>
+            </div>`;
+        root.append(dialog);
         this.elements = Object.fromEntries([
             "h2", ".badge", ".device-name", ".state", ".battery span", ".battery small",
-            ".start", ".pause", ".dock", ".mode-title", ".mode-title + span", ".modes",
-            ".rooms-title", ".rooms-title + span", "select", ".current", ".rooms",
+            ".start", ".pause", ".dock", ".mode-title", ".mode-title + span", ".clean-type",
+            ".suction-level", ".type-label", ".suction-label", ".rooms-title", ".rooms-title + span",
+            ".suction-control", ".room-button", ".room-summary",
+            ".current", ".dialog-title", ".dialog-close", ".dialog-map", ".dialog-rooms",
+            ".dialog-cancel", ".dialog-apply",
             ".station-title", ".station-title + span", ".metrics", ".error", ".note",
         ].map(selector => [selector, root.querySelector(selector)]));
         this.generation = 0;
         this.busy = false;
         this.selectedAreaIds = new Set();
         this.selectedMapId = null;
+        this.draftAreaIds = new Set();
+        this.draftMapId = null;
         this.data = null;
-        this.elements["select"].addEventListener("change", () => {
-            this.selectedMapId = Number(this.elements["select"].value);
-            this.selectedAreaIds.clear();
+        this.dialog = dialog;
+        this.elements[".clean-type"].addEventListener("change", () => void this.updateCleaningMode());
+        this.elements[".suction-level"].addEventListener("change", () => void this.updateCleaningMode());
+        this.elements[".room-button"].addEventListener("click", () => this.openRoomDialog());
+        this.elements[".dialog-map"].addEventListener("change", () => {
+            this.draftMapId = Number(this.elements[".dialog-map"].value);
+            this.draftAreaIds.clear();
+            this.renderRoomDialog();
+        });
+        this.elements[".dialog-close"].addEventListener("click", () => dialog.close());
+        this.elements[".dialog-cancel"].addEventListener("click", () => dialog.close());
+        this.elements[".dialog-apply"].addEventListener("click", () => {
+            this.selectedMapId = this.draftMapId;
+            this.selectedAreaIds = new Set(this.draftAreaIds);
+            dialog.close();
             this.render();
         });
         this.elements[".start"].addEventListener("click", () => {
@@ -162,10 +211,24 @@ class RoborockDashboardWidget extends HTMLElement {
             pause: ["Ⅱ  Pause", "Ⅱ  Pause"],
             resume: ["▶  Fortsetzen", "▶  Resume"],
             dock: ["⌂  Zur Station", "⌂  Return to dock"],
-            mode: ["Reinigungsmodus", "Cleaning mode"],
-            modeHelp: ["Modus wählen", "Select a mode"],
+            mode: ["Reinigungsart", "Cleaning type"],
+            modeHelp: ["Geräteabhängig", "Device-dependent"],
+            typeLabel: ["Art", "Type"],
+            vacuum: ["Saugen", "Vacuum"],
+            mop: ["Wischen", "Mop"],
+            vacuumMop: ["Saugen und Wischen", "Vacuum and mop"],
+            suction: ["Saugstufe", "Suction level"],
+            quiet: ["Leise", "Quiet"],
+            balanced: ["Ausgeglichen", "Balanced"],
+            turbo: ["Turbo", "Turbo"],
+            max: ["Max", "Max"],
             rooms: ["Räume reinigen", "Clean rooms"],
             roomsHelp: ["Eine Karte pro Auftrag", "One map per job"],
+            chooseRooms: ["Räume auswählen", "Select rooms"],
+            noRoomsSelected: ["Keine Räume ausgewählt · komplette Reinigung", "No rooms selected · full clean"],
+            applyRooms: ["Auswahl übernehmen", "Apply selection"],
+            cancel: ["Abbrechen", "Cancel"],
+            close: ["Schließen", "Close"],
             noMaps: ["Keine Karten verfügbar", "No maps available"],
             noRooms: ["Keine Räume verfügbar", "No rooms available"],
             currentRoom: ["Aktueller Raum", "Current room"],
@@ -201,6 +264,10 @@ class RoborockDashboardWidget extends HTMLElement {
                 this.selectedMapId = data.currentMapId ?? data.maps[0]?.mapId ?? null;
                 this.selectedAreaIds.clear();
             }
+            const availableAreaIds = new Set(data.areas
+                .filter(area => area.mapId === this.selectedMapId)
+                .map(area => area.areaId));
+            this.selectedAreaIds = new Set([...this.selectedAreaIds].filter(areaId => availableAreaIds.has(areaId)));
             this.errorMessage = "";
             this.render();
         } catch (_error) {
@@ -227,25 +294,6 @@ class RoborockDashboardWidget extends HTMLElement {
         }
     }
 
-    addChoice(container, label, value, type, selected, onChange) {
-        const choice = document.createElement("label");
-        choice.className = `choice${selected ? " selected" : ""}`;
-        const input = document.createElement("input");
-        input.type = type;
-        input.name = type === "radio" ? "roborock-clean-mode" : `roborock-area-${this.selectedMapId}`;
-        input.value = String(value);
-        input.checked = selected;
-        input.disabled = this.busy;
-        input.addEventListener("change", () => {
-            choice.classList.toggle("selected", input.checked);
-            onChange(input.checked);
-        });
-        const text = document.createElement("span");
-        text.textContent = label;
-        choice.append(input, text);
-        container.append(choice);
-    }
-
     render() {
         const e = this.elements;
         const data = this.data;
@@ -256,54 +304,34 @@ class RoborockDashboardWidget extends HTMLElement {
         e[".battery span"].textContent = Number.isFinite(data?.battery) ? `${Math.round(data.battery)} %` : "—";
         e[".battery small"].textContent = this.german ? "Akku" : "Battery";
         e[".start"].textContent = this.text("start");
-        e[".start"].disabled = this.busy || !this.connection || !this.instance;
+        e[".start"].disabled = this.busy || !this.connection || !this.instance || !data?.ready;
         e[".pause"].textContent = data?.state === "Paused" ? this.text("resume") : this.text("pause");
-        e[".pause"].disabled = this.busy || !this.connection || !this.instance;
+        e[".pause"].disabled = this.busy || !this.connection || !this.instance || !data?.ready;
         e[".dock"].textContent = this.text("dock");
-        e[".dock"].disabled = this.busy || !this.connection || !this.instance;
+        e[".dock"].disabled = this.busy || !this.connection || !this.instance || !data?.ready;
 
         e[".mode-title"].textContent = this.text("mode");
         e[".mode-title + span"].textContent = this.text("modeHelp");
-        e[".modes"].replaceChildren();
-        for (const mode of data?.modes || []) {
-            this.addChoice(e[".modes"], mode.label, mode.index, "radio", mode.index === data.cleanMode,
-                checked => { if (checked) void this.runAction("mode", { mode: mode.index }); });
-        }
+        e[".type-label"].textContent = this.text("typeLabel");
+        e[".suction-label"].textContent = this.text("suction");
+        this.renderCleaningTypes();
 
         e[".rooms-title"].textContent = this.text("rooms");
         e[".rooms-title + span"].textContent = this.text("roomsHelp");
-        e["select"].replaceChildren();
-        for (const map of data?.maps || []) {
-            const option = document.createElement("option");
-            option.value = String(map.mapId);
-            option.textContent = map.name;
-            option.selected = map.mapId === this.selectedMapId;
-            e["select"].append(option);
-        }
-        e["select"].disabled = this.busy || !(data?.maps.length);
-        e["select"].hidden = !(data?.maps.length);
+        const selectedMap = data?.maps.find(map => map.mapId === this.selectedMapId);
+        const selectedRooms = (data?.areas || []).filter(area => this.selectedAreaIds.has(area.areaId));
+        e[".room-button"].textContent = `${this.text("chooseRooms")} · ${selectedRooms.length}`;
+        e[".room-button"].disabled = this.busy || !(data?.maps.length);
+        e[".room-summary"].textContent = selectedRooms.length
+            ? `${selectedMap?.name || ""} · ${selectedRooms.map(area => area.name).join(", ")}`
+            : this.text("noRoomsSelected");
         e[".current"].replaceChildren();
         const dot = document.createElement("i");
         dot.className = "dot";
         const currentText = document.createElement("span");
         currentText.textContent = `${this.text("currentRoom")}: ${data?.currentRoom || this.text("unknown")}`;
         e[".current"].append(dot, currentText);
-        e[".current"].hidden = !data?.currentRoom;
-        e[".rooms"].replaceChildren();
-        const areas = (data?.areas || []).filter(area => area.mapId === this.selectedMapId);
-        for (const area of areas) {
-            this.addChoice(e[".rooms"], area.name, area.areaId, "checkbox", this.selectedAreaIds.has(area.areaId),
-                checked => {
-                    if (checked) this.selectedAreaIds.add(area.areaId);
-                    else this.selectedAreaIds.delete(area.areaId);
-                });
-        }
-        if (!data?.maps.length || !areas.length) {
-            const empty = document.createElement("span");
-            empty.className = "muted";
-            empty.textContent = data?.maps.length ? this.text("noRooms") : this.text("noMaps");
-            e[".rooms"].append(empty);
-        }
+        e[".current"].hidden = !data?.currentRoom && !["Cleaning", "Paused"].includes(data?.state);
 
         e[".station-title"].textContent = this.text("station");
         e[".station-title + span"].textContent = this.german ? "Geräteabhängig" : "Device-dependent";
@@ -333,6 +361,107 @@ class RoborockDashboardWidget extends HTMLElement {
         }
         e[".error"].textContent = this.errorMessage || (!this.instance ? this.text("missingInstance") : "");
         e[".note"].textContent = this.text("note");
+        if (this.dialog.open) this.renderRoomDialog();
+    }
+
+    renderCleaningTypes() {
+        const data = this.data;
+        const modes = new Set((data?.modes || []).map(mode => mode.index));
+        const typeSelect = this.elements[".clean-type"];
+        const suctionSelect = this.elements[".suction-level"];
+        const types = [
+            { value: "vacuum", label: this.text("vacuum"), indices: [0, 3, 4, 5, 6] },
+            { value: "mop", label: this.text("mop"), indices: [1] },
+            { value: "vacuum-mop", label: this.text("vacuumMop"), indices: [2] },
+        ];
+        const currentMode = data?.cleanMode;
+        const currentType = currentMode === 1 ? "mop" : currentMode === 2 ? "vacuum-mop" : "vacuum";
+        typeSelect.replaceChildren();
+        for (const type of types.filter(item => item.indices.some(index => modes.has(index)))) {
+            const option = document.createElement("option");
+            option.value = type.value;
+            option.textContent = type.label;
+            option.selected = type.value === currentType;
+            typeSelect.append(option);
+        }
+        typeSelect.disabled = this.busy || !this.connection || !this.instance || !data?.ready || !typeSelect.options.length;
+
+        const suctionModes = [
+            { index: 3, label: this.text("quiet") },
+            { index: 4, label: this.text("balanced") },
+            { index: 5, label: this.text("turbo") },
+            { index: 6, label: this.text("max") },
+        ].filter(mode => modes.has(mode.index));
+        suctionSelect.replaceChildren();
+        for (const mode of suctionModes) {
+            const option = document.createElement("option");
+            option.value = String(mode.index);
+            option.textContent = mode.label;
+            option.selected = currentMode === mode.index || currentMode === 0 && mode.index === 4;
+            suctionSelect.append(option);
+        }
+        this.elements[".suction-control"].hidden = typeSelect.value !== "vacuum";
+        suctionSelect.disabled = this.busy || !this.connection || !this.instance || !data?.ready ||
+            typeSelect.value !== "vacuum" || !suctionModes.length;
+    }
+
+    async updateCleaningMode() {
+        if (this.busy) return;
+        const type = this.elements[".clean-type"].value;
+        const mode = type === "mop" ? 1 : type === "vacuum-mop" ? 2 : Number(this.elements[".suction-level"].value);
+        await this.runAction("mode", { mode });
+    }
+
+    openRoomDialog() {
+        if (!this.data?.maps.length || this.busy) return;
+        this.draftMapId = this.selectedMapId ?? this.data.maps[0].mapId;
+        this.draftAreaIds = new Set(this.selectedAreaIds);
+        this.renderRoomDialog();
+        this.dialog.showModal();
+    }
+
+    renderRoomDialog() {
+        const e = this.elements;
+        e[".dialog-title"].textContent = this.text("chooseRooms");
+        e[".dialog-close"].setAttribute("aria-label", this.text("close"));
+        e[".dialog-map"].replaceChildren();
+        for (const map of this.data?.maps || []) {
+            const option = document.createElement("option");
+            option.value = String(map.mapId);
+            option.textContent = map.name;
+            option.selected = map.mapId === this.draftMapId;
+            e[".dialog-map"].append(option);
+        }
+        e[".dialog-map"].disabled = this.busy || !(this.data?.maps.length);
+        e[".dialog-rooms"].replaceChildren();
+        const areas = (this.data?.areas || []).filter(area => area.mapId === this.draftMapId);
+        if (areas.length) {
+            for (const area of areas) {
+                const label = document.createElement("label");
+                label.className = "room-option";
+                const input = document.createElement("input");
+                input.type = "checkbox";
+                input.value = String(area.areaId);
+                input.checked = this.draftAreaIds.has(area.areaId);
+                input.disabled = this.busy;
+                input.addEventListener("change", () => {
+                    if (input.checked) this.draftAreaIds.add(area.areaId);
+                    else this.draftAreaIds.delete(area.areaId);
+                });
+                const name = document.createElement("span");
+                name.textContent = area.name;
+                label.append(input, name);
+                e[".dialog-rooms"].append(label);
+            }
+        } else {
+            const empty = document.createElement("span");
+            empty.className = "muted";
+            empty.textContent = this.text(this.data?.maps.length ? "noRooms" : "noMaps");
+            e[".dialog-rooms"].append(empty);
+        }
+        e[".dialog-cancel"].textContent = this.text("cancel");
+        e[".dialog-apply"].textContent = this.text("applyRooms");
+        e[".dialog-apply"].disabled = this.busy;
     }
 }
 
