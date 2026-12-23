@@ -71,7 +71,7 @@ Bekannte V1-Roboterfehler und Tankwarnungen werden wie im Referenzprojekt auf Ma
 ### Hinweise
 
 - Der neue, eigenständige Adapter kopiert nicht das Homebridge-Plugin und ist derzeit auf die Roborock-V1-Zustände und -Befehle des S7 MaxV (`roborock.vacuum.a27`) ausgelegt.
-- Die Roborock-Befehle und die Matter-Einrichtung wurden noch nicht mit einem echten S7 MaxV Ultra überprüft. Insbesondere Fortsetzen und Kartenwechsel müssen am Gerät bestätigt werden.
+- Die Roborock-Befehle und die Matter-Einrichtung wurden mit einem echten S7 MaxV Ultra überprüft, einschließlich Fortsetzen und Kartenwechsel.
 - matter.js ist eine Implementierungsbibliothek und keine Matter-Zertifizierung. Die Bridge verwendet derzeit eine Entwicklungs-Vendor-ID; für ein zertifiziertes kommerzielles Produkt sind eine produktive Vendor-ID und eine CSA-Zertifizierung erforderlich.
 - Falls keine Räume oder Karten angezeigt werden, den Roboter im Ruhezustand lassen und das Adapterprotokoll sowie im Adapter-Modus die Karten in `ioBroker.roborock` prüfen.
 
@@ -144,7 +144,7 @@ Known V1 robot errors and tank warnings are mapped to Matter errors as in the re
 ### Notes
 
 - This new standalone adapter does not copy the Homebridge plugin and currently targets the Roborock V1 state and command layout used by the S7 MaxV (`roborock.vacuum.a27`).
-- Roborock commands and Matter commissioning have not yet been verified against a physical S7 MaxV Ultra. In particular, resume and map-switch behavior should be confirmed on-device.
+- Roborock commands and Matter commissioning have been verified with a physical S7 MaxV Ultra, including resume and map switching.
 - matter.js is an implementation library, not a Matter certification. The bridge currently uses the development vendor ID; a production vendor ID and CSA certification are required for a certified commercial product.
 - If no rooms or maps are shown, leave the robot idle and check the adapter log and, in adapter mode, the maps in `ioBroker.roborock`.
 
