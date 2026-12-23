@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import { gzipSync } from "node:zlib";
 import {
     getRoborockDeviceOptions,
@@ -9,6 +10,127 @@ import {
     RoborockTwoStepRequiredError,
     RoborockCloudClient,
 } from "../src/roborock-cloud.js";
+
+test("resubscribes before becoming ready after MQTT reconnect and rejects stale subscriptions", async () => {
+    const client = new RoborockCloudClient({});
+    client.userData = { rriot: { u: "user", k: "key", s: "secret", r: { m: "mqtt://example" } } };
+    const mqttClient = new EventEmitter();
+    const subscriptions = [];
+    mqttClient.subscribe = (topic, callback) => subscriptions.push({ topic, callback });
+    mqttClient.stream = { destroy() { mqttClient.emit("close"); } };
+    mqttClient.end = (_force, callback) => { mqttClient.emit("close"); callback?.(); };
+    client.createMqttClient = (_url, options) => {
+        assert.equal(options.resubscribe, false);
+        return mqttClient;
+    };
+
+    const connecting = client.connectMqtt(() => {});
+    mqttClient.emit("connect");
+    assert.equal(client.connected, false);
+    subscriptions[0].callback(null, [{ qos: 0 }]);
+    await connecting;
+    assert.equal(client.connected, true);
+    mqttClient.emit("close");
+    mqttClient.emit("connect");
+    assert.equal(client.connected, false);
+    mqttClient.emit("close");
+    mqttClient.emit("connect");
+    subscriptions[1].callback(null, [{ qos: 0 }]);
+    assert.equal(client.connected, false);
+    subscriptions[2].callback(null, [{ qos: 0 }]);
+    assert.equal(client.connected, true);
+    assert.equal(subscriptions[0].topic, subscriptions[2].topic);
+    await client.stop();
+});
+
+test("recovers from a rejected MQTT subscription after reconnect", async () => {
+    const warnings = [];
+    const client = new RoborockCloudClient({}, { log: { warn: message => warnings.push(message) } });
+    client.userData = { rriot: { u: "user", k: "key", s: "secret", r: { m: "mqtt://example" } } };
+    const mqttClient = new EventEmitter();
+    const subscriptions = [];
+    mqttClient.subscribe = (_topic, callback) => subscriptions.push(callback);
+    let destroyed = 0;
+    mqttClient.stream = { destroy() { destroyed++; mqttClient.emit("close"); } };
+    mqttClient.end = (_force, callback) => { mqttClient.emit("close"); callback?.(); };
+    client.createMqttClient = () => mqttClient;
+
+    const connecting = client.connectMqtt(() => {});
+    mqttClient.emit("connect");
+    subscriptions[0](null, [{ qos: 0 }]);
+    await connecting;
+    mqttClient.emit("close");
+    mqttClient.emit("connect");
+    subscriptions[1](null, [{ qos: 128 }]);
+    assert.equal(destroyed, 1);
+    assert.equal(client.connected, false);
+    assert.match(warnings[0], /subscription failed/);
+    mqttClient.emit("connect");
+    subscriptions[2](null, [{ qos: 0 }]);
+    assert.equal(client.connected, true);
+    await client.stop();
+});
+
+test("closes MQTT on initial subscription failure", async () => {
+    const client = new RoborockCloudClient({});
+    client.userData = { rriot: { u: "user", k: "key", s: "secret", r: { m: "mqtt://example" } } };
+    const mqttClient = new EventEmitter();
+    mqttClient.subscribe = (_topic, callback) => callback(null, [{ qos: 128 }]);
+    let ended = false;
+    mqttClient.end = () => { ended = true; mqttClient.emit("close"); };
+    client.createMqttClient = () => mqttClient;
+    const connecting = client.connectMqtt(() => {});
+    mqttClient.emit("connect");
+    await assert.rejects(connecting, /subscription was rejected/);
+    assert.equal(ended, true);
+    assert.equal(client.connected, false);
+});
+
+test("reconnects a stalled MQTT session and rejects outstanding requests", async () => {
+    const client = new RoborockCloudClient({});
+    client.userData = { rriot: { u: "user", k: "key", s: "secret", r: { m: "mqtt://example" } } };
+    const mqttClient = new EventEmitter();
+    mqttClient.subscribe = (_topic, callback) => callback(null, [{ qos: 0 }]);
+    mqttClient.publish = () => {};
+    let destroyed = 0;
+    mqttClient.stream = { destroy() { destroyed++; mqttClient.emit("close"); } };
+    mqttClient.end = (_force, callback) => { mqttClient.emit("close"); callback?.(); };
+    client.createMqttClient = () => mqttClient;
+    const connecting = client.connectMqtt(() => {});
+    mqttClient.emit("connect");
+    await connecting;
+    const request = client.request({ duid: "one", localKey: "test-key" }, "get_status", []);
+    client.reconnectMqtt();
+    await assert.rejects(request, /connection closed/);
+    client.reconnectMqtt();
+    assert.equal(destroyed, 1);
+    assert.equal(client.connected, false);
+    await client.stop();
+});
+
+test("restarts reconnect when a subscription acknowledgement never arrives", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const client = new RoborockCloudClient({}, { log: { warn() {} } });
+    client.userData = { rriot: { u: "user", k: "key", s: "secret", r: { m: "mqtt://example" } } };
+    const mqttClient = new EventEmitter();
+    const subscriptions = [];
+    mqttClient.subscribe = (_topic, callback) => subscriptions.push(callback);
+    let destroyed = 0;
+    mqttClient.stream = { destroy() { destroyed++; mqttClient.emit("close"); } };
+    mqttClient.end = (_force, callback) => { mqttClient.emit("close"); callback?.(); };
+    client.createMqttClient = () => mqttClient;
+    const connecting = client.connectMqtt(() => {});
+    mqttClient.emit("connect");
+    subscriptions[0](null, [{ qos: 0 }]);
+    await connecting;
+    mqttClient.emit("close");
+    mqttClient.emit("connect");
+    t.mock.timers.tick(10000);
+    assert.equal(destroyed, 1);
+    subscriptions[1](null, [{ qos: 0 }]);
+    assert.equal(client.connected, false);
+    await client.stop();
+});
 
 function mapReplyFrame(client, device, id, map, endpoint = crypto.createHash("md5").update(client.userData.rriot.k).digest().subarray(8, 14).toString("base64")) {
     const cipher = crypto.createCipheriv("aes-128-cbc", client.mapNonce, Buffer.alloc(16));

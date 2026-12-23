@@ -62,6 +62,7 @@ Karten und Räume werden alle fünf Minuten bei ruhendem Roboter aktualisiert un
 
 Wenn die Raumliste leer bleibt, zeigt das ioBroker-Protokoll Fehler beim Raumabruf und bei direkter Anmeldung die Anzahl geladener Räume und Karten. Bei einem Fehler einer einzelnen Karte werden die erfolgreich gelesenen Karten trotzdem bereitgestellt, sofern der ursprüngliche Kartenstand sicher wiederhergestellt werden konnte.
 Bei einem Zeitlimit einer bestätigten Roborock-Abfrage nennt das Protokoll zusätzlich die währenddessen eingegangenen MQTT-Nachrichten und die für das Gerät lesbaren Nachrichten; deren Inhalte werden dabei nicht protokolliert.
+Bleiben bei direkter Anmeldung mehrere Statusantworten aus, verbindet sich der Adapter automatisch erneut mit MQTT. Auch ein offline befindlicher Roboter kann diese Wiederverbindung auslösen.
 
 Die Roborock-Betriebszustände werden entsprechend der Standardzuordnung des Referenzprojekts nach Matter übersetzt. Für einige Tätigkeiten ohne eigenen Matter-Zustand bleibt der letzte bekannte Zustand bestehen; bei anderen unbekannten Zuständen entscheidet `charge_status` zwischen Laden und gestoppt. Auch Zustand 1 (Start) nutzt diesen Rückfall. Rückfahrt und Stationsarbeiten behalten den vorherigen Reinigungs- und Run-Modus. Bei Ladezuständen entscheidet der Akkustand über „angedockt“ statt „ladend“; die Schwelle ist unter `Battery percentage considered fully charged` einstellbar und beträgt standardmäßig 100 %. Der separate Akku-Ladestatus berücksichtigt weiterhin `charge_status` und kann daher abweichen.
 
@@ -134,6 +135,7 @@ Maps and rooms are refreshed every five minutes while the robot is idle and publ
 
 If the room list remains empty, the ioBroker log reports room-fetch errors and, with direct login, how many rooms and maps were loaded. If one map fails, successfully loaded maps are still published provided the original map was safely restored.
 When a confirmed Roborock request times out, the log also reports the MQTT messages received while waiting and those decoded for the device; their contents are not logged.
+With direct login, the adapter reconnects to MQTT automatically if several status responses are missed. An offline robot can also trigger this reconnection.
 
 Roborock operational states follow the reference project's default Matter mapping. Activities without a matching Matter state retain the last known state; for other unknown states, `charge_status` selects charging or stopped. State 1 (starting) also uses this fallback. Return trips and dock activities retain the previous clean and run modes. For charging states, the battery level selects docked at the configurable `Battery percentage considered fully charged` threshold (100% by default). The separate battery charge attribute still uses `charge_status` and can therefore differ.
 
