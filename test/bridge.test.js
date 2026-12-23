@@ -7,6 +7,37 @@ import { OnOffLightDevice } from "@matter/main/devices";
 import { getMatterAreasAndMaps, MatterRunMode } from "../src/roborock.js";
 import { RoborockOperationalStateServer, RoborockRunModeServer } from "../src/rvc-behaviors.js";
 
+test("reconnects after repeated unanswered status polls and resets on status", async () => {
+    const warnings = [];
+    const bridge = new RoborockMatterBridge({ config: {}, log: { warn: message => warnings.push(message) } });
+    let polls = 0;
+    let reconnects = 0;
+    bridge.cloudDevice = { duid: "test" };
+    bridge.cloudClient = {
+        connected: true,
+        sendRequest: async () => { polls++; },
+        reconnectMqtt() { reconnects++; this.connected = false; },
+    };
+    bridge.updateMatterState = async () => {};
+    for (let i = 0; i < 3; i++) await bridge.pollDirectStatus();
+    await bridge.onDirectStatus("test", "other", { battery: 90 });
+    assert.equal(bridge.unansweredStatusPolls, 3);
+    await bridge.onDirectStatus("test", "test", { battery: 90 });
+    assert.equal(bridge.unansweredStatusPolls, 0);
+    for (let i = 0; i < 5; i++) await bridge.pollDirectStatus();
+    assert.equal(polls, 7);
+    assert.equal(reconnects, 1);
+    await bridge.pollDirectStatus();
+    assert.equal(reconnects, 1);
+    assert.match(warnings[0], /status responses stopped/);
+    bridge.cloudClient.connected = true;
+    await bridge.pollDirectStatus();
+    assert.equal(polls, 8);
+    bridge.stopped = true;
+    await bridge.pollDirectStatus();
+    assert.equal(polls, 8);
+});
+
 test("provides the Matter QR code and reports active controller sessions", () => {
     const bridge = new RoborockMatterBridge({
         config: {

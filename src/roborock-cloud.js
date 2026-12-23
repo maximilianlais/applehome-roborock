@@ -370,42 +370,87 @@ export class RoborockCloudClient {
         const rriot = this.userData.rriot;
         this.mqttUser = md5hex(`${rriot.u}:${rriot.k}`).substring(2, 10);
         const mqttPassword = md5hex(`${rriot.s}:${rriot.k}`).substring(16);
-        this.mqttClient = mqtt.connect(rriot.r.m, {
+        const client = this.createMqttClient(rriot.r.m, {
             clientId: this.mqttUser,
             username: this.mqttUser,
             password: mqttPassword,
             keepalive: 30,
-            reconnectPeriod: 60000,
+            reconnectPeriod: 5000,
             clean: true,
+            resubscribe: false,
         });
+        this.mqttClient = client;
 
         await new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => reject(new Error("Roborock MQTT connection timed out.")), 10000);
-            this.mqttClient.once("connect", () => {
+            let settled = false;
+            let generation = 0;
+            let subscriptionTimer;
+            const failStartup = error => {
+                if (settled) return;
+                settled = true;
+                generation++;
                 clearTimeout(timeout);
-                this.connected = true;
+                clearTimeout(subscriptionTimer);
+                client.end(true);
+                reject(error);
+            };
+            const timeout = setTimeout(() => failStartup(new Error("Roborock MQTT connection timed out.")), 10000);
+            client.on("connect", () => {
+                const current = ++generation;
+                clearTimeout(subscriptionTimer);
+                this.connected = false;
                 const topic = `rr/m/o/${rriot.u}/${this.mqttUser}/#`;
-                this.mqttClient.subscribe(topic, error => {
-                    if (error) {
-                        reject(error);
-                    } else {
+                const subscriptionFailed = failure => {
+                    if (!settled) failStartup(failure);
+                    else {
+                        generation++;
+                        this.adapter?.log.warn(`Roborock MQTT subscription failed: ${failure.message}`);
+                        client.stream.destroy();
+                    }
+                };
+                subscriptionTimer = setTimeout(() => {
+                    if (current === generation && !this.stopRequested) {
+                        subscriptionFailed(new Error("Roborock MQTT subscription timed out."));
+                    }
+                }, 10000);
+                client.subscribe(topic, (error, granted) => {
+                    if (current !== generation || this.stopRequested) return;
+                    clearTimeout(subscriptionTimer);
+                    if (error || !granted?.length || granted.some(entry => entry.qos > 2)) {
+                        subscriptionFailed(error || new Error("Roborock MQTT subscription was rejected."));
+                    } else if (!settled) {
+                        this.connected = true;
+                        settled = true;
+                        clearTimeout(timeout);
                         resolve();
+                    } else {
+                        this.connected = true;
                     }
                 });
             });
-            this.mqttClient.once("error", error => {
-                clearTimeout(timeout);
-                reject(error);
+            client.on("error", error => {
+                if (!settled) failStartup(error);
+                else this.adapter?.log.warn(`Roborock MQTT error: ${error.message}`);
             });
+            client.on("close", () => {
+                generation++;
+                clearTimeout(subscriptionTimer);
+                this.connected = false;
+                this.rejectPendingRequests("Roborock MQTT connection closed.");
+            });
+            client.on("reconnect", () => { this.connected = false; });
+            client.on("message", (topic, message) => this.handleMqttMessage(message, onStatus, topic));
         });
+    }
 
-        this.mqttClient.on("close", () => {
-            this.connected = false;
-            this.rejectPendingRequests("Roborock MQTT connection closed.");
-        });
-        this.mqttClient.on("reconnect", () => { this.connected = false; });
-        this.mqttClient.on("connect", () => { this.connected = true; });
-        this.mqttClient.on("message", (topic, message) => this.handleMqttMessage(message, onStatus, topic));
+    createMqttClient(url, options) {
+        return mqtt.connect(url, options);
+    }
+
+    reconnectMqtt() {
+        if (!this.connected || !this.mqttClient || this.stopRequested) return;
+        this.connected = false;
+        this.mqttClient.stream.destroy();
     }
 
     handleMqttMessage(message, onStatus, topic = "") {
@@ -632,6 +677,7 @@ export class RoborockCloudClient {
 
     async stop() {
         this.stopRequested = true;
+        this.connected = false;
         this.rejectPendingRequests("Roborock client stopped.");
         if (this.pollTimer) {
             clearInterval(this.pollTimer);

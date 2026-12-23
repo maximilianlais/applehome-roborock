@@ -36,6 +36,7 @@ const START_DOCK_GRACE = 60_000;
 const LIVE_MAP_INTERVAL = 30_000;
 const LIVE_MAP_RETRY_LIMIT = 3;
 const LIVE_MAP_RETRY_DELAY = 1_000;
+const MAX_UNANSWERED_STATUS_POLLS = 4;
 const IDLE_ROBOT_STATES = [3, 8, 100];
 
 export function matterSoftwareVersion(version) {
@@ -205,6 +206,7 @@ export class RoborockMatterBridge {
         this.cloudClient = null;
         this.cloudDevice = null;
         this.statusPollTimer = null;
+        this.unansweredStatusPolls = 0;
         this.mapRefreshTimer = null;
         this.liveMapTimer = null;
         this.liveMapPromise = null;
@@ -410,6 +412,7 @@ export class RoborockMatterBridge {
         if (duid !== deviceId) {
             return;
         }
+        this.unansweredStatusPolls = 0;
         const previousMap = this.activeMapNumber();
         const wasTracking = this.isLiveMapTrackingActive();
         this.status = { ...this.status, ...status };
@@ -576,12 +579,24 @@ export class RoborockMatterBridge {
     }
 
     async pollDirectStatus() {
-        if (!this.cloudClient || !this.cloudDevice) {
+        if (!this.cloudClient || !this.cloudDevice || this.stopped) {
             return;
         }
+        if (!this.cloudClient.connected) {
+            this.unansweredStatusPolls = 0;
+            return;
+        }
+        if (this.unansweredStatusPolls >= MAX_UNANSWERED_STATUS_POLLS) {
+            this.unansweredStatusPolls = 0;
+            this.adapter.log.warn("Roborock status responses stopped; reconnecting MQTT.");
+            this.cloudClient.reconnectMqtt();
+            return;
+        }
+        this.unansweredStatusPolls++;
         try {
             await this.cloudClient.sendRequest(this.cloudDevice, "get_status", []);
         } catch (error) {
+            this.unansweredStatusPolls = 0;
             this.adapter.log.warn(`Could not poll Roborock status: ${error}`);
         }
     }
