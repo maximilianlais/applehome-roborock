@@ -1,7 +1,7 @@
 {
   "common": {
     "name": "applehome-roborock",
-    "version": "0.5.16",
+    "version": "0.5.17",
     "title": "Apple Home Roborock",
     "icon": "Screenshot.png",
     "desc": "Standalone Matter bridge for Roborock robot vacuums",

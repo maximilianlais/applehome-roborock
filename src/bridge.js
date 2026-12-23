@@ -251,7 +251,7 @@ export class RoborockMatterBridge {
     }
 
     getWidgetData() {
-        const robotState = getRobotOperationalState(this.status, this.lastRobotOperationalState);
+        const robotState = getOperationalState(this.status, this.lastRobotOperationalState, this.config.chargedBatteryThreshold);
         const runMode = getRunMode(this.status, this.lastRunMode, this.lastRobotOperationalState);
         const cleanMode = this.resolveCleanMode(this.status, runMode);
         const battery = numberStatus(this.status.battery);

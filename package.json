@@ -1,6 +1,6 @@
 {
   "name": "iobroker.applehome-roborock",
-  "version": "0.5.16",
+  "version": "0.5.17",
   "description": "Standalone Matter bridge for Roborock robot vacuums in Apple Home",
   "main": "main.js",
   "scripts": {

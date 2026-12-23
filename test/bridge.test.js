@@ -101,6 +101,22 @@ test("provides VIS widget state including the active room when position is known
     assert.equal(bridge.getWidgetData().currentRoom, null);
 });
 
+test("reports the battery-adjusted charging state in the VIS widget", () => {
+    const bridge = new RoborockMatterBridge({ config: { chargedBatteryThreshold: 95, chargingDockedStates: false } });
+    const cases = [
+        [{ state: 8, battery: 100 }, "Docked"],
+        [{ state: 8, battery: 95 }, "Docked"],
+        [{ state: 8, battery: 94 }, "Charging"],
+        [{ state: 8, battery: null }, "Charging"],
+        [{ state: 100, battery: 94 }, "Charging"],
+        [{ state: 5, battery: 100 }, "Cleaning"],
+    ];
+    for (const [status, expected] of cases) {
+        bridge.status = status;
+        assert.equal(bridge.getWidgetData().state, expected);
+    }
+});
+
 test("provides touch-selection map only for the robot's currently active floor", async () => {
     const bridge = Object.create(RoborockMatterBridge.prototype);
     const map = {
