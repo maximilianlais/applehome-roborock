@@ -58,6 +58,7 @@ class RoborockDashboardWidget extends HTMLElement {
                 .mode-fields select { width: 100%; }
                 .room-button { border-color: var(--widget-primary); background: var(--widget-primary); color: var(--widget-on-primary); }
                 .room-summary { margin-top: 6px; }
+                .cycle-control { margin-top: 10px; }
                 .map-row { justify-content: start; flex-wrap: wrap; }
                 select { flex: 1; min-width: 130px; padding: 9px 10px; }
                 .current { display: inline-flex; align-items: center; gap: 7px; color: var(--widget-primary);
@@ -132,7 +133,7 @@ class RoborockDashboardWidget extends HTMLElement {
                         <span class="current"><i class="dot"></i></span>
                     </div>
                     <div class="muted room-summary"></div>
-                    <label class="mode-control"><span class="cycle-label"></span>
+                    <label class="mode-control cycle-control"><span class="cycle-label"></span>
                         <select class="cycle-count"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option></select>
                     </label>
                     <div class="muted cycle-help"></div>
