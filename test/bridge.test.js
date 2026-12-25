@@ -173,6 +173,32 @@ test("VIS room cleaning validates areas and rejects selections across maps", asy
         /invalid/);
 });
 
+test("VIS validates cleaning cycles and requires direct room cleaning for multiple passes", async () => {
+    const bridge = new RoborockMatterBridge({ config: {}, log: { warn() {} } });
+    const starts = [];
+    bridge.node = {};
+    bridge.areas = [{ areaId: 16, mapId: 0, segmentId: 16 }];
+    bridge.runCleaningCommand = async command => command();
+    bridge.startRoomCleaning = async (...args) => starts.push(args);
+    bridge.sendCommand = async command => starts.push(command);
+    bridge.cloudClient = {};
+    bridge.cloudDevice = {};
+
+    await bridge.handleWidgetCommand({ action: "start", areaIds: [16], repeat: 3 });
+    assert.equal(starts[0][2], 3);
+    await bridge.handleWidgetCommand({ action: "start", areaIds: [16] });
+    assert.equal(starts[1][2], 1);
+    for (const repeat of [0, 4, 1.5, "2", null]) {
+        await assert.rejects(bridge.handleWidgetCommand({ action: "start", areaIds: [16], repeat }), /between 1 and 3/);
+    }
+    await assert.rejects(bridge.handleWidgetCommand({ action: "start", areaIds: [], repeat: 2 }), /require selected rooms/);
+    bridge.cloudClient = null;
+    await assert.rejects(bridge.handleWidgetCommand({ action: "start", areaIds: [16], repeat: 2 }), /direct Roborock login/);
+    assert.equal(starts.length, 2);
+    await bridge.handleWidgetCommand({ action: "start", areaIds: [] });
+    assert.equal(starts[2], "app_start");
+});
+
 test("uses the adapter configuration loaded after bridge construction", async () => {
     const adapter = { config: {} };
     const bridge = new RoborockMatterBridge(adapter);
@@ -618,6 +644,14 @@ test("sends multiple selected segments as one room-cleaning request", async () =
     const { bridge, calls } = directMapBridge();
     await bridge.startRoomCleaning({ mapId: 0, segmentIds: [16, 18] });
     assert.deepEqual(calls.at(-1), ["app_segment_clean", [{ segments: [16, 18], repeat: 1 }]]);
+});
+
+test("sends the selected number of cleaning passes to Roborock", async () => {
+    const { bridge, calls } = directMapBridge();
+    for (const repeat of [1, 2, 3]) {
+        await bridge.startRoomCleaning({ mapId: 0, segmentIds: [16, 18] }, "VIS widget room cleaning", repeat);
+        assert.deepEqual(calls.at(-1), ["app_segment_clean", [{ segments: [16, 18], repeat }]]);
+    }
 });
 
 test("never switches maps or publishes guessed rooms while the robot is busy", async () => {

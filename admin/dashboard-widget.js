@@ -132,6 +132,10 @@ class RoborockDashboardWidget extends HTMLElement {
                         <span class="current"><i class="dot"></i></span>
                     </div>
                     <div class="muted room-summary"></div>
+                    <label class="mode-control"><span class="cycle-label"></span>
+                        <select class="cycle-count"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option></select>
+                    </label>
+                    <div class="muted cycle-help"></div>
                 </section>
                 <section>
                     <div class="section"><strong class="station-title"></strong><span></span></div>
@@ -159,7 +163,7 @@ class RoborockDashboardWidget extends HTMLElement {
             "h2", ".badge", ".device-name", ".state", ".battery span", ".battery small",
             ".start", ".pause", ".dock", ".mode-title", ".mode-title + span", ".clean-type",
             ".suction-level", ".type-label", ".suction-label", ".rooms-title", ".rooms-title + span",
-            ".suction-control", ".room-button", ".room-summary",
+            ".suction-control", ".room-button", ".room-summary", ".cycle-label", ".cycle-count", ".cycle-help",
             ".current", ".dialog-title", ".dialog-close", ".dialog-map", ".dialog-rooms",
             ".dialog-cancel", ".dialog-apply", ".map-hint", ".map-frame", ".map-frame img", ".map-frame canvas",
             ".station-title", ".station-title + span", ".metrics", ".error", ".note",
@@ -201,7 +205,10 @@ class RoborockDashboardWidget extends HTMLElement {
             this.render();
         });
         this.elements[".start"].addEventListener("click", () => {
-            void this.runAction("start", { areaIds: [...this.selectedAreaIds] });
+            void this.runAction("start", {
+                areaIds: [...this.selectedAreaIds],
+                repeat: Number(this.elements[".cycle-count"].value),
+            });
         });
         this.elements[".pause"].addEventListener("click", () => {
             const action = this.data?.state === "Paused" ? "resume" : "pause";
@@ -286,6 +293,9 @@ class RoborockDashboardWidget extends HTMLElement {
             mapLoading: ["Karte wird geladen…", "Loading map…"],
             mapEmptyTap: ["Tippe auf einen eingefärbten Raum.", "Tap a colored room area."],
             noRoomsSelected: ["Keine Räume ausgewählt · komplette Reinigung", "No rooms selected · full clean"],
+            cycles: ["Reinigungsdurchgänge", "Cleaning passes"],
+            cyclesHelp: ["Für mehrere Durchgänge Räume auswählen und direkt bei Roborock anmelden.",
+                "Select rooms and use direct Roborock login for multiple passes."],
             applyRooms: ["Auswahl übernehmen", "Apply selection"],
             cancel: ["Abbrechen", "Cancel"],
             close: ["Schließen", "Close"],
@@ -401,6 +411,12 @@ class RoborockDashboardWidget extends HTMLElement {
         e[".room-summary"].textContent = selectedRooms.length
             ? `${selectedMap?.name || ""} · ${selectedRooms.map(area => area.name).join(", ")}`
             : this.text("noRoomsSelected");
+        e[".cycle-label"].textContent = this.text("cycles");
+        e[".cycle-count"].setAttribute("aria-label", this.text("cycles"));
+        const cyclesAvailable = Boolean(data?.ready && data?.roomRepeatsSupported && selectedRooms.length);
+        e[".cycle-count"].disabled = this.busy || !cyclesAvailable;
+        if (!cyclesAvailable) e[".cycle-count"].value = "1";
+        e[".cycle-help"].textContent = cyclesAvailable ? "" : this.text("cyclesHelp");
         e[".current"].replaceChildren();
         const dot = document.createElement("i");
         dot.className = "dot";
