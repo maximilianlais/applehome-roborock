@@ -50,7 +50,7 @@ Ab VIS 2.20.7 stellt der Adapter außerdem das Widget `Roborock-Steuerung` berei
 Bei direkter Roborock-Anmeldung zeigt das Raumauswahl-Popup die Karte des aktuell aktiven Stockwerks. Tippe auf einen eingefärbten Raum, um ihn auszuwählen oder abzuwählen; ausgewählte Räume werden auf der Karte hervorgehoben. Die Karte wird nur für das gerade aktive Stockwerk angeboten. Für andere Stockwerke oder im Adaptermodus bleiben die verfügbaren Räume in der Liste auswählbar.
 
 Pro Reinigung können nur Räume einer Karte ausgewählt werden. Falls erforderlich, fordert die Bridge den Roborock-Adapter auf, diese Karte zu laden, und wartet auf die Bestätigung über `deviceStatus.map_status`. Erst danach werden die Räume ausgewählt und die Segmentreinigung gestartet. Ohne Bestätigung wird kein Reinigungsbefehl gesendet.
-Bei direkter Anmeldung werden die gewählten Raumsegmente für einen Durchgang als `segments` und `repeat: 1` an den Roboter übermittelt. Lehnt er den Befehl ab, erscheint ein vorhandener numerischer Fehlercode im ioBroker-Protokoll.
+Bei direkter Anmeldung können im VIS-Widget für ausgewählte Räume ein bis drei Reinigungsdurchgänge eingestellt werden. Die Anzahl wird zusammen mit den Raumsegmenten als `repeat` an den Roboter übermittelt; die Ausführung und die jeweilige Reinigungsrichtung steuert Roborock. Ohne Raumauswahl, im Adaptermodus und bei Starts über Apple Home ist diese Einstellung nicht verfügbar und das bisherige Verhalten bleibt unverändert. Lehnt der Roboter den Befehl ab, erscheint ein vorhandener numerischer Fehlercode im ioBroker-Protokoll.
 
 Fordert Apple Home bei einem angedockten Roboter das Fortsetzen an, obwohl der Roboter keinen laufenden Auftrag meldet, startet die Bridge die ausgewählten Räume als neue Reinigung. Ein noch offener Raumreinigungsauftrag wird stattdessen fortgesetzt.
 
@@ -123,7 +123,7 @@ Starting with VIS 2.20.7, the adapter also provides the `Roborock control` widge
 With direct Roborock login, the room-selection popup displays the currently active floor map. Tap a colored room to select or deselect it; selected rooms are highlighted on the map. Only the currently active floor can be shown. Rooms on other floors and rooms in adapter mode remain available in the list.
 
 Room cleaning is limited to one map per run. When needed, the bridge asks the Roborock adapter to load that map and waits for `deviceStatus.map_status` to confirm it before selecting the requested rooms and starting segment cleaning. If the switch is not confirmed, no cleaning command is sent.
-With direct login, selected room segments are sent as `segments` with `repeat: 1` for one pass. If the robot rejects the command, a numeric error code is logged when available.
+With direct login, the VIS widget can request one to three cleaning passes for selected rooms. The count is sent with the room segments as `repeat`; Roborock controls how the passes and their directions are executed. Without selected rooms, in adapter mode, and for starts from Apple Home, this setting is unavailable and existing behavior remains unchanged. If the robot rejects the command, a numeric error code is logged when available.
 
 If Apple Home requests resume while the robot is docked and reports no active task, the bridge starts a new clean of the selected rooms. An unfinished room-cleaning task is resumed instead.
 

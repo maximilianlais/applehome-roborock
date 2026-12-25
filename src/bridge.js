@@ -276,6 +276,7 @@ export class RoborockMatterBridge {
             state: stateLabels.get(robotState) || "Unknown",
             battery,
             cleanMode,
+            roomRepeatsSupported: Boolean(this.cloudClient && this.cloudDevice),
             modes: VACUUM_MODES.map(({ label }, index) => ({ index, label })),
             maps: this.maps.map(({ mapId, name }) => ({ mapId, name })),
             areas: this.areas.map(({ areaId, mapId, segmentId, name }) => ({ areaId, mapId, segmentId, name })),
@@ -304,12 +305,19 @@ export class RoborockMatterBridge {
                 if (!Array.isArray(areaIds) || areaIds.some(id => !Number.isSafeInteger(id))) {
                     throw new Error("The selected rooms are invalid.");
                 }
+                const repeat = message.repeat === undefined ? 1 : message.repeat;
+                if (!Number.isInteger(repeat) || repeat < 1 || repeat > 3) {
+                    throw new Error("The cleaning cycle count must be between 1 and 3.");
+                }
                 const selection = groupSelectedAreas(areaIds, this.areas);
                 if (selection?.error) {
                     throw new Error(selection.error);
                 }
+                if (repeat > 1 && (!selection || !this.cloudClient || !this.cloudDevice)) {
+                    throw new Error("Multiple cleaning cycles require selected rooms and direct Roborock login.");
+                }
                 await this.runCleaningCommand(() => selection
-                    ? this.startRoomCleaning(selection, "VIS widget room cleaning")
+                    ? this.startRoomCleaning(selection, "VIS widget room cleaning", repeat)
                     : this.sendCommand("app_start"));
                 return;
             }
@@ -1313,21 +1321,21 @@ export class RoborockMatterBridge {
         }
     }
 
-    async startRoomCleaning(selection, matterCommand) {
+    async startRoomCleaning(selection, matterCommand, repeat = 1) {
         const segments = {
             mapId: selection.mapId,
             segments: selection.segmentIds,
-            repeat: 1,
+            repeat,
         };
         this.logMatterCommand(matterCommand, [{
             method: "app_segment_clean",
-            params: this.cloudClient ? [{ segments: selection.segmentIds, repeat: 1 }] : segments,
+            params: this.cloudClient ? [{ segments: selection.segmentIds, repeat }] : segments,
         }]);
         if (this.cloudClient && this.cloudDevice) {
             await this.switchDirectMap(selection.mapId);
             await this.cloudClient.request(this.cloudDevice, "app_segment_clean", [{
                 segments: selection.segmentIds,
-                repeat: 1,
+                repeat,
             }]);
             return;
         }
